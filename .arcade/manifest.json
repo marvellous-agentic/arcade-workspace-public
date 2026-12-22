@@ -1,0 +1,9 @@
+{
+  "product": "Arcade Workspace",
+  "version": "1.14.0",
+  "mode": "preview",
+  "installationEnabled": false,
+  "connectionEnabled": true,
+  "toolset": "1.7.0",
+  "workArea": "development"
+}

@@ -1,0 +1,24 @@
+{
+  "version": "1.7.0",
+  "actions": {
+    "format": {
+      "item": "DESIGN",
+      "go-mod": { "tool": "gofmt", "from": "machine" },
+      "java-maven": { "tool": "spotless", "from": "project" },
+      "ts-npm": { "tool": "prettier", "from": "project" }
+    },
+    "names": {
+      "item": "ARCHITECTURE_TERMS",
+      "go-mod": { "tool": "revive", "from": "machine", "version": "1.7.0", "config": "revive.toml" },
+      "java-maven": { "tool": "checkstyle", "from": "project", "version": "3.6.0", "config": "checkstyle.xml" },
+      "ts-npm": { "tool": "eslint", "from": "project", "config": "eslint.config.mjs" }
+    },
+    "secrets": {
+      "item": "CANDIDATE",
+      "any": { "tool": "gitleaks", "from": "machine", "version": "8.30.1" }
+    },
+    "architecture": {
+      "any": { "tool": "arcade-index", "from": "workspace" }
+    }
+  }
+}

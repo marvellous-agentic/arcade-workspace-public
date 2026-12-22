@@ -1,0 +1,7 @@
+confidence = 0.8
+severity = "error"
+errorCode = 1
+warningCode = 1
+
+[rule.var-naming]
+[rule.receiver-naming]
