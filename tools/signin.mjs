@@ -1,9 +1,9 @@
 // Shared by logger.mjs and credentials.mjs: sign in through the person's browser, keep the sign-in alive, and small file helpers.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 
 export class Refusal extends Error {
   constructor(code, message) { super(message); this.code = code }
@@ -16,7 +16,59 @@ export function put(file, text) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
   const next = `${file}.${process.pid}.tmp`
   writeFileSync(next, text, { mode: 0o600 })
-  renameSync(next, file)
+  again(() => renameSync(next, file))
+}
+
+// ---- Windows: modes mean nothing there, programs may be .cmd files, and antivirus may hold a file for a moment
+
+const WINDOWS = process.platform === 'win32'
+export const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+/** Runs `work` again a few times when Windows reports the file busy (antivirus, indexing, an open editor). */
+export function again(work, tries = 5) {
+  for (let i = 1; ; i++) {
+    try { return work() } catch (e) {
+      if (i >= tries || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code) || !WINDOWS) throw e
+      pause(300 * i)
+    }
+  }
+}
+// Windows' own programs by full path: Git Bash puts its own whoami first on PATH
+export const system32 = name => join(process.env.SystemRoot || 'C:\\Windows', 'System32', `${name}.exe`)
+let sid
+/** The signed-in person's security id (S-1-5-...), which works whatever letters their user name has; null off Windows. */
+export function personSid() {
+  if (!WINDOWS) return null
+  if (sid === undefined) sid = /"(S-1-[\d-]+)"/.exec(spawnSync(system32('whoami'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true }).stdout ?? '')?.[1] ?? null
+  return sid
+}
+const owned = new Set()
+/**
+ * On Windows, keeps a folder of private files to the person (and the operating system, which needs it for backup and
+ * scanning): inherited access is removed and files made inside it inherit the same. Elsewhere mode 700 does this.
+ */
+export function privateDir(dir) {
+  if (!WINDOWS || owned.has(dir) || !personSid()) return dir
+  owned.add(dir)
+  const icacls = (...args) => spawnSync(system32('icacls'), [dir, ...args, '/q'], { windowsHide: true })
+  icacls('/inheritance:r', '/grant:r', `*${personSid()}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F')
+  // an administrator's new folders are owned by, and grant, the Administrators group: make them the person's alone
+  icacls('/setowner', `*${personSid()}`)
+  icacls('/remove:g', '*S-1-5-32-544')
+  return dir
+}
+/**
+ * How to start a program by name on this computer: unchanged off Windows. On Windows it is found through PATH and
+ * PATHEXT, and a .cmd or .bat file (npm, mvn, gradle) runs through cmd.exe, which Node does not do by itself.
+ */
+export function startable(command, args) {
+  if (!WINDOWS) return { file: command, args, options: {} }
+  const exts = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
+  const names = extname(command) && exts.some(e => e.toLowerCase() === extname(command).toLowerCase()) ? [command] : exts.map(e => command + e)
+  const places = isAbsolute(command) || /[\\/]/.test(command) ? [''] : (process.env.PATH || process.env.Path || '').split(delimiter).filter(Boolean)
+  const found = places.flatMap(p => names.map(n => p ? join(p, n) : n)).find(f => existsSync(f)) ?? command
+  if (!/\.(cmd|bat)$/i.test(found)) return { file: found, args, options: {} }
+  const quote = a => /^[\w./:=@+,-]+$/.test(String(a)) ? String(a) : `"${String(a).replace(/"/g, '""')}"`
+  return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${[found, ...args].map(quote).join(' ')}"`], options: { windowsVerbatimArguments: true } }
 }
 export const write = (file, value) => put(file, JSON.stringify(value, null, 2) + '\n')
 // Private state never lives where Git could pick it up.

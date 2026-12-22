@@ -19,7 +19,7 @@ import { createServer } from 'node:http'
 import { homedir, hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { address, browse, call, lock, outside, put, read, real, Refusal, refuse, renewed, signIn, write } from './signin.mjs'
+import { address, browse, call, lock, outside, privateDir, put, read, real, Refusal, refuse, renewed, signIn, startable, write } from './signin.mjs'
 
 const TOOL = fileURLToPath(import.meta.url), ROOT = dirname(dirname(TOOL)), FOLDER = join(ROOT, 'credentials')
 const ENVIRONMENTS = ['LOCAL', 'STAGING', 'PROD']
@@ -58,7 +58,7 @@ function home() {
   const dir = resolve(process.env.ARCADE_CREDENTIAL_HOME || join(homedir(), '.arcade', 'credentials'))
   outside(dir)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  return dir
+  return privateDir(dir)
 }
 const stateFile = () => join(home(), 'computer.json')
 const load = () => { const s = read(stateFile()); return s?.id ? s : refuse('NOT_CONNECTED', 'Run connect first.') }
@@ -276,7 +276,8 @@ async function run(env, names, command) {
     await ask('Allow production credentials?', `<p>This command will receive production values from ${esc(state.company)}:</p><p><code>${esc(command.join(' '))}</code></p><ul>${pairs.map(([, n, k]) => `<li><code>${esc(k)}</code> as ${esc(n)}</li>`).join('')}</ul><p>Folder: <code>${esc(process.cwd())}</code></p>`, 'Allow once')
     await api('/used', { keys: pairs.map(p => p[2]) })
   }
-  const child = spawn(command[0], command.slice(1), { env: { ...process.env, ...values }, stdio: ['inherit', 'pipe', 'pipe'], windowsHide: true })
+  const start = startable(command[0], command.slice(1)) // npm, mvn and other .cmd programs on Windows
+  const child = spawn(start.file, start.args, { ...start.options, env: { ...process.env, ...values }, stdio: ['inherit', 'pipe', 'pipe'], windowsHide: true })
   for (const name of ['stdout', 'stderr']) {
     const m = mask(Object.values(values))
     child[name].on('data', d => process[name].write(m.push(d))).on('end', () => process[name].write(m.end()))

@@ -15,7 +15,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { address, call, lock, outside, read, real, Refusal, refuse, renewed, signIn, write } from './signin.mjs'
+import { address, call, lock, outside, privateDir, read, real, Refusal, refuse, renewed, signIn, write } from './signin.mjs'
 
 const TOOL = fileURLToPath(import.meta.url)
 const DAY = 86_400_000, KEEP_DAYS = 30, MAX_PROMPT = 20_000, BATCH = 20
@@ -55,7 +55,7 @@ function home() {
   const dir = resolve(process.env.ARCADE_LOG_HOME || join(homedir(), '.arcade', 'logs'))
   outside(dir)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  return dir
+  return privateDir(dir)
 }
 const accountFile = () => join(home(), 'account.json')
 const noteFile = () => join(home(), 'note.json')

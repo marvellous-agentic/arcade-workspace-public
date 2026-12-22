@@ -15,6 +15,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { privateDir } from './signin.mjs'
 
 const HANDLE = /^[A-Za-z0-9][A-Za-z0-9_:.@/#-]{0,199}$/ // the same as Arcade's MCP "handle"
 const FLOOR = 0.10 // AO-01 pilot floor: stop starting new model work at or below 10% of a reported window
@@ -33,7 +34,7 @@ function home() {
     if (dirname(at) === at) break
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  return dir
+  return privateDir(dir)
 }
 const fileOf = work => join(home(), `${encodeURIComponent(work)}.json`)
 

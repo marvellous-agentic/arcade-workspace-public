@@ -4,25 +4,32 @@
 //   node tools/setup.mjs status                 what is ready; changes nothing
 //   node tools/setup.mjs updates --version V --tree T --minimum M [--force]   what is out of date, part by part, with the command for each
 //   node tools/setup.mjs update --version V --tree T                          move to release V, verified against T, the digest Arcade gives
+//   node tools/setup.mjs move --tree T --repository R [--workspace DIR]       move to the repository Arcade names, verified against T
 //
 // It is safe to run again. Versions of the programs come from toolset.json; the release, its digest and the oldest version still
 // allowed come from Arcade (session_current). An update comes only from the repository this workspace was cloned from, only
 // forward, and only when its content matches the digest; otherwise nothing changes. The lock makes every shared file and folder
 // read-only and leaves development and credentials free. It stops accidents and agents, not the computer's own administrator.
+// On Windows the lock is read-only files plus a rule denying the person changing, adding, renaming or deleting shared entries;
+// the person can lift it (an update does), so it stops accidents and agents there too, not a deliberate change.
+// Go and Java are optional: without Go the names and secrets checks are missing, without Java the code map; the rest is READY.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { again, pause, personSid, privateDir, startable, system32 } from './signin.mjs'
 
-const TOOLS = dirname(fileURLToPath(import.meta.url)), ROOT = dirname(TOOLS)
+const TOOLS = dirname(fileURLToPath(import.meta.url))
+let ROOT = dirname(TOOLS) // move may name another workspace: Arcade's command runs a newer setup from outside it
 const MAC = process.platform === 'darwin', WINDOWS = process.platform === 'win32'
 const BIN = process.env.GOBIN || join(homedir(), 'go', 'bin')
 const GO = { revive: v => ['github.com/mgechev/revive@v' + v, []],
   gitleaks: v => ['github.com/zricethezav/gitleaks/v8@v' + v, ['-ldflags', `-X github.com/zricethezav/gitleaks/v8/version.Version=${v}`]] }
 
 const run = (program, args, options = {}) => {
-  const r = spawnSync(program, args, { cwd: ROOT, encoding: 'utf8', windowsHide: true, ...options })
+  const start = startable(program, args)
+  const r = spawnSync(start.file, start.args, { cwd: ROOT, encoding: 'utf8', windowsHide: true, ...start.options, ...options })
   return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() }
 }
 const git = (...args) => run('git', args)
@@ -42,13 +49,27 @@ function shared() {
 function lock(on) {
   const paths = shared()
   if (MAC) run('chflags', ['nouchg', ...paths])
+  if (WINDOWS && !on) deny(paths, false)
   for (const p of paths) {
+    if (WINDOWS && lstatSync(p).isDirectory()) continue // Windows ignores read-only on folders
     const mode = lstatSync(p).mode & 0o777
-    chmodSync(p, on ? mode & ~0o222 : mode | 0o200)
+    again(() => chmodSync(p, on ? mode & ~0o222 : mode | 0o200))
   }
   if (MAC && on) run('chflags', ['uchg', ...paths])
+  if (WINDOWS && on) deny(paths, true)
 }
-const locked = () => shared().every(p => WINDOWS && lstatSync(p).isDirectory() ? true : !(lstatSync(p).mode & 0o222))
+// Windows: a read-only file can still be renamed away or replaced through its folder. This denies the person, by their
+// security id, deleting, writing and adding in each shared entry (no inheritance, so development and credentials stay free).
+// A process that holds the backup and restore privileges (an elevated administrator's Git Bash) is not stopped by it.
+const FILE_DENY = '(DE,WD,AD,WEA,WA)', FOLDER_DENY = '(DE,WD,AD,WEA,WA,DC)'
+function deny(paths, on) {
+  const who = personSid()
+  if (!who) return
+  for (const p of paths) run(system32('icacls'), [p, ...(on ? ['/deny', `*${who}:${lstatSync(p).isDirectory() ? FOLDER_DENY : FILE_DENY}`] : ['/remove:d', `*${who}`]), '/q'])
+}
+// On Windows a folder is locked when nothing can be made in it.
+const closed = dir => { const f = join(dir, `.arcade-probe-${process.pid}`); try { closeSync(openSync(f, 'wx')) } catch { return true } rmSync(f, { force: true }); return false }
+const locked = () => shared().every(p => WINDOWS && lstatSync(p).isDirectory() ? closed(p) : !(lstatSync(p).mode & 0o222))
   && (!MAC || run('ls', ['-ldO', ...shared()]).out.split('\n').every(l => l.includes('uchg')))
 
 function wanted() {
@@ -63,6 +84,32 @@ function tool(name, ...args) {
   const r = spawnSync(process.execPath, [join(TOOLS, name), ...args], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
   try { return JSON.parse(r.stdout) } catch { return {} }
 }
+
+// What each optional program is for, and how to install it here. The agent asks the person before running a command.
+const INSTALL = {
+  node: { mac: 'brew install node@24', windows: 'winget install --id OpenJS.NodeJS.LTS -e', other: 'install Node 24 or later from nodejs.org' },
+  java: { mac: 'brew install openjdk@21', windows: 'winget install --id Microsoft.OpenJDK.21 -e', other: 'install Java 21 or later, such as openjdk-21-jdk' },
+  go: { mac: 'brew install go', windows: 'winget install --id GoLang.Go -e', other: 'install Go 1.27 or later from go.dev' },
+}
+const installing = name => INSTALL[name][MAC ? 'mac' : WINDOWS ? 'windows' : 'other']
+const AFTER = WINDOWS ? ' Then open a new terminal and run the setup again.' : ' Then run the setup again.'
+const OPTIONAL = { revive: 'go', gitleaks: 'go', 'arcade-index': 'java' }
+const FOR = { go: 'the names check (revive) and the secrets check (gitleaks) on every project, and the format check on Go projects',
+  java: 'the code map (arcade-index) and, with Maven, the format and names checks on Java projects' }
+const goRuns = () => run('go', ['version']).ok
+function missingFunctions(parts) {
+  const out = []
+  for (const program of ['go', 'java']) {
+    const absent = Object.entries(OPTIONAL).filter(([part, needs]) => needs === program && parts[part] === 'MISSING').map(([part]) => part)
+    if (!absent.length) continue
+    const present = program === 'go' ? goRuns() : java() >= 21
+    out.push(present ? { functions: absent, needed_for: FOR[program], command: `node ${quoted()}/tools/setup.mjs`, say: 'Run the setup again; it installs them.' }
+      : { functions: absent, program, needed_for: FOR[program], command: installing(program), say: `Ask the person before running it.${AFTER} Everything else works without it.` })
+  }
+  return out
+}
+// The workspace folder as the commands name it, in quotes when it has spaces or other letters; the same in PowerShell, cmd and Git Bash.
+const quoted = () => /^[\w.-]+$/.test(basename(ROOT)) ? basename(ROOT) : `"${basename(ROOT)}"`
 
 function status() {
   recover()
@@ -79,13 +126,18 @@ function status() {
     credentials: tool('credentials.mjs', 'status').status ?? 'NOT_CONNECTED',
     'prompt-log': recording,
   }
-  const ready = !Object.entries(parts).some(([k, v]) => !['prompt-log', 'credentials'].includes(k) && ['CHANGED', 'OPEN', 'MISSING'].includes(v))
-  return { status: ready ? 'READY' : 'NOT_READY', ...parts, say: 'Nothing runs in the background. The programs run when a check, the code map or a save is asked for.' }
+  const where = process.env.ARCADE_SETUP_TEST_MACHINE === '1' ? {} : place(ROOT)
+  const folder = ['MOUNTED_FOLDER', 'NETWORK_FOLDER'].includes(where.code) ? { place: where.code, message: where.message } : {}
+  const ready = !folder.place && !Object.entries(parts).some(([k, v]) => !['prompt-log', 'credentials', ...Object.keys(OPTIONAL)].includes(k) && ['CHANGED', 'OPEN', 'MISSING'].includes(v))
+  return { status: ready ? 'READY' : 'NOT_READY', ...parts, ...folder, missing: missingFunctions(parts),
+    say: 'Nothing runs in the background. The programs run when a check, the code map or a save is asked for. A function listed under missing is not available until its program is installed; everything else is.' }
 }
 
 const SYSTEM = ['/System', '/usr', '/bin', '/sbin', '/etc', '/Library', '/Applications', '/opt', '/var', '/private/etc', '/private/var',
-  'C:\\Windows', 'C:\\Program Files', 'C:\\Program Files (x86)', 'C:\\ProgramData']
+  'C:\\Windows', 'C:\\Program Files', 'C:\\Program Files (x86)', 'C:\\ProgramData',
+  ...['SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData'].map(n => process.env[n]).filter(Boolean)]
 const TEMPORARY = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders', '/var/tmp', '/dev/shm', '/sandbox', '/mnt/user-data']
+const ONEDRIVE = ['OneDrive', 'OneDriveCommercial', 'OneDriveConsumer']
 const CLOUD = [/Library[\\/]Mobile Documents/, /Library[\\/]CloudStorage/, /[\\/]iCloud Drive[\\/]/i, /[\\/]OneDrive[^\\/]*[\\/]/i, /[\\/]Dropbox[\\/]/i, /[\\/]Google ?Drive[\\/]/i, /[\\/]Box Sync[\\/]/i]
 const under = (path, base) => { const p = resolve(path).toLowerCase(), b = resolve(base).toLowerCase(); return p === b || p.startsWith(b.endsWith(sep) ? b : b + sep) }
 
@@ -97,8 +149,14 @@ const under = (path, base) => { const p = resolve(path).toLowerCase(), b = resol
  */
 export function place(root, facts = {}) {
   const home = facts.home ?? homedir(), temp = facts.temp ?? tmpdir(), platform = facts.platform ?? process.platform
+  const env = facts.env ?? process.env
   const parent = dirname(resolve(root))
   const refuse = (code, message) => ({ code, message, warnings: [] })
+  if (platform === 'win32' && /^\\\\/.test(root)) {
+    return /^\\\\(wsl\$|wsl\.localhost)\\/i.test(root)
+      ? refuse('MOUNTED_FOLDER', 'This folder lives inside WSL and is opened from Windows. Use this workspace from a WSL terminal, or clone a separate one in your Windows home folder for Windows.')
+      : refuse('NETWORK_FOLDER', 'This folder is on a network share, where the lock and the private folders do not work as they should. Clone into a folder on this computer, such as your home folder.')
+  }
   if (TEMPORARY.some(t => under(root, t)) || under(root, temp)) {
     return refuse('TEMPORARY_FOLDER', 'This is a temporary or sandbox folder that can disappear. Choose a lasting folder, such as one in your home folder, and clone there.')
   }
@@ -115,12 +173,26 @@ export function place(root, facts = {}) {
     if (dirname(d) === d) break
   }
   const mounted = 'mount' in facts ? facts.mount : mountOf(root, platform)
+  const wsl = 'wsl' in facts ? facts.wsl : platform === 'linux' && (!!env.WSL_DISTRO_NAME || /microsoft/i.test(existsSync('/proc/version') ? readFileSync('/proc/version', 'utf8') : ''))
+  if (mounted && wsl) {
+    return refuse('MOUNTED_FOLDER', `This is a Windows folder opened from WSL (${mounted}). There the lock and the browser sign-in do not work as they should. `
+      + 'Use this workspace from Windows (PowerShell, cmd or Git Bash), or clone a separate one in WSL\'s own home folder (cd ~) for WSL.')
+  }
   if (mounted) {
     return refuse('MOUNTED_FOLDER', `This shell runs in a virtual machine and the folder is mounted from another computer (${mounted}). There the shared files cannot be locked reliably, `
       + 'the browser cannot return to this shell for the sign-in questions, and keys kept in this home folder may not last. Run the setup in a terminal on the computer itself.')
   }
-  const warnings = CLOUD.some(c => c.test(resolve(root) + sep))
-    ? ['This folder is synced to a cloud drive. Syncing can undo the lock and copy the credentials folder to other devices. A folder outside the cloud drive is safer.'] : []
+  const warnings = []
+  const oneDrive = platform === 'win32' && (ONEDRIVE.map(n => env[n]).filter(Boolean).some(d => under(root, d)) || /[\\/]OneDrive[^\\/]*[\\/]/i.test(resolve(root) + sep))
+  if (oneDrive) {
+    warnings.push(`This folder is synced to a cloud drive by OneDrive (Windows often keeps Desktop and Documents there). Syncing can undo the lock and copy the credentials folder to other devices. `
+      + `Your home folder itself (${home}) is not synced: open a new terminal, which starts there, clone the workspace again and run the setup in that copy. Then delete this one.`)
+  } else if (CLOUD.some(c => c.test(resolve(root) + sep))) {
+    warnings.push('This folder is synced to a cloud drive. Syncing can undo the lock and copy the credentials folder to other devices. A folder outside the cloud drive is safer.')
+  }
+  if (platform === 'win32' && resolve(root).length > 100) {
+    warnings.push(`This folder's path is ${resolve(root).length} characters long. Windows limits most paths to 260, and projects in development add their own; a folder nearer ${home} avoids errors.`)
+  }
   return { code: null, message: null, warnings }
 }
 
@@ -132,7 +204,7 @@ function mountOf(root, platform) {
     const [, point, type] = line.split(' ')
     if (point && under(root, point) && (!best || point.length > best.point.length)) best = { point, type }
   }
-  return best && /^(9p|virtiofs|fuse\..*|fuse|vboxsf|vmhgfs.*|prl_fs|sshfs|grpcfuse|fakeowner)$/.test(best.type) ? `${best.type} at ${best.point}` : null
+  return best && /^(9p|drvfs|virtiofs|fuse\..*|fuse|vboxsf|vmhgfs.*|prl_fs|sshfs|grpcfuse|fakeowner)$/.test(best.type) ? `${best.type} at ${best.point}` : null
 }
 
 function setup(arcade, pulled) {
@@ -147,23 +219,25 @@ function setup(arcade, pulled) {
   if (!pulled && git('status', '--porcelain').out) return { status: 'REFUSED', code: 'FILES_CHANGED', message: CHANGED }
   say('1/6 Preparing the folders')
   remember()
+  if (WINDOWS) windowsFiles(pulled)
   mkdirSync(join(ROOT, 'development'), { recursive: true })
   mkdirSync(join(ROOT, 'credentials'), { recursive: true, mode: 0o700 })
+  privateDir(join(ROOT, 'credentials')) // owner-only on Windows too
   say('2/6 Locking the shared files')
   lock(true)
   say('3/6 Installing the check programs')
   const go = run('go', ['version']).ok
   for (const t of wanted()) {
     if (has(t.tool, t.version)) continue
-    if (!go) { problems.push(`${t.tool} needs Go 1.27 or later.`); continue }
+    if (!go) { problems.push(`${t.tool} is not installed: it needs Go (${installing('go')}). Only that check is missing.`); continue }
     const [path, flags] = GO[t.tool](t.version)
     const r = run('go', ['install', ...flags, path], { env: { ...process.env, GOBIN: BIN } })
     if (!r.ok) problems.push(`${t.tool} did not install: ${r.out.split('\n').at(-1)}`)
   }
   say('4/6 Preparing the code map')
-  if (java() < 21) problems.push('The code map needs Java 21 or later.')
+  if (java() < 21) problems.push(`The code map needs Java 21 or later (${installing('java')}). Only the code map is missing.`)
   else {
-    const r = run('java', ['-jar', join(TOOLS, 'arcade-index.jar'), 'setup'])
+    const r = run('java', ['-jar', 'tools/arcade-index.jar', 'setup']) // relative: Java on Windows misreads other letters in its command line
     if (!r.ok) problems.push(`The code map is not ready: ${r.out.split('\n').at(-1)}`)
   }
   if (arcade) {
@@ -179,6 +253,18 @@ function setup(arcade, pulled) {
   return { ...status(), problems }
 }
 
+/**
+ * Windows: long paths on in this repository, and files exactly as published. The shipped .gitattributes turns off line-ending
+ * conversion; a clone made before it arrived still has converted copies, which are put back when only line endings differ.
+ */
+function windowsFiles(pulled) {
+  git('config', 'core.longpaths', 'true')
+  if (!pulled || !git('status', '--porcelain').out && !git('ls-files', '--eol').out.includes('w/crlf')) return
+  if (!git('diff', '--ignore-cr-at-eol', '--quiet', 'HEAD').ok) return // a real change: leave it for FILES_CHANGED
+  git('rm', '-r', '-q', '--cached', '.')
+  git('reset', '-q', '--hard', 'HEAD')
+}
+
 // ---- updates
 
 const CHANGED = 'Shared files were changed here, so nothing is updated. Keep what you need elsewhere, then clone the workspace again.'
@@ -188,7 +274,8 @@ const parse = v => (/^\d+\.\d+\.\d+$/.test(v ?? '') ? v.split('.').map(Number) :
 const compare = (a, b) => { const x = parse(a), y = parse(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0 }
 const installed = () => JSON.parse(readFileSync(join(ROOT, '.arcade', 'manifest.json'), 'utf8')).version
 const tree = ref => { const r = git('rev-parse', `${ref}^{tree}`); return r.ok ? r.out : null }
-const origin = () => git('remote', 'get-url', 'origin').out
+// the address as cloned: a person's own Git may rewrite it (url.insteadOf, such as GitHub over SSH), which is still the same repository
+const origin = () => git('config', '--get', 'remote.origin.url').out
 
 // The repository the workspace came from, kept beside Git's own data on the first run; an update never follows a changed one.
 function remember() { if (!existsSync(ORIGIN()) && origin()) writeFileSync(ORIGIN(), origin() + '\n') }
@@ -213,7 +300,8 @@ function update(version, digest) {
   const recovered = recover()
   if (git('status', '--porcelain').out) return refuse('FILES_CHANGED', CHANGED)
   remember()
-  if (readFileSync(ORIGIN(), 'utf8').trim() !== origin()) {
+  // workspaces before 1.15.0 remembered the rewritten address
+  if (![origin(), git('remote', 'get-url', 'origin').out].includes(readFileSync(ORIGIN(), 'utf8').trim())) {
     return refuse('REPOSITORY_CHANGED', 'This workspace now points at another repository than the one it was cloned from. Nothing is updated; tell the Arcade operator.')
   }
   if (compare(version, installed()) <= 0) return { status: 'CURRENT', version: installed(), ...(recovered && { recovered }) }
@@ -230,7 +318,12 @@ function update(version, digest) {
   writeFileSync(PENDING(), JSON.stringify({ from, to: target, digest }))
   lock(false)
   if (process.env.ARCADE_SETUP_TEST_STOP === 'before') process.exit(9) // the tests stop here to rehearse an interruption
-  const moved = git('merge', '-q', '--ff-only', target).ok && tree('HEAD') === digest
+  // an antivirus or an open editor can hold a file for a moment on Windows: try again from the same start
+  let moved = false
+  for (let i = 0; i < 3 && !moved; i++) {
+    if (i) { git('reset', '-q', '--hard', from); pause(1000 * i) }
+    moved = git('merge', '-q', '--ff-only', target).ok && tree('HEAD') === digest
+  }
   if (process.env.ARCADE_SETUP_TEST_STOP === 'after') process.exit(9)
   if (!moved) {
     git('reset', '-q', '--hard', from)
@@ -250,32 +343,92 @@ function update(version, digest) {
     say: 'Re-read AGENTS.md now. Tell the person in one line what changed.' }
 }
 
+const plain = url => String(url ?? '').trim().replaceAll('\\', '/').replace(/\/+$/, '').replace(/\.git$/, '').toLowerCase()
+
+/**
+ * Moves the workspace to the repository Arcade names, for when its releases moved there (a workspace cloned from the old
+ * private repository). Verified like an update: the content must match the digest and the version may only go forward.
+ * Only the shared files change; development, credentials and the prompt log are kept as they are and never deleted.
+ */
+function move(digest, repository) {
+  const refuse = (code, message) => ({ status: 'REFUSED', code, message, version: installed(), repository: origin(), lock: locked() ? 'LOCKED' : 'OPEN' })
+  if (!existsSync(join(ROOT, '.arcade', 'manifest.json'))) return { status: 'REFUSED', code: 'NOT_A_WORKSPACE', message: 'Run this inside a clone of the workspace.' }
+  if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(digest ?? '') || !repository) return refuse('USAGE', 'Give the digest and the repository exactly as session_current shows them.')
+  if (plain(origin()) === plain(repository)) return { status: 'NOT_NEEDED', version: installed(), repository: origin() }
+  const recovered = recover()
+  if (git('status', '--porcelain').out) return refuse('FILES_CHANGED', CHANGED)
+  if (!git('fetch', '-q', repository, 'main').ok) return refuse('OFFLINE', 'The new workspace repository cannot be reached. Nothing changed; try again later.')
+  const target = git('rev-parse', 'FETCH_HEAD').out
+  if (tree(target) !== digest) {
+    return refuse('DIGEST_MISMATCH', 'What the new repository holds does not match the release Arcade announced. Nothing changed. Report this to the Arcade operator.')
+  }
+  const arriving = JSON.parse(git('show', `${target}:.arcade/manifest.json`).out || '{}').version
+  if (!parse(arriving) || compare(arriving, installed()) < 0) return refuse('NOT_FORWARD', 'The new repository holds an older release than this one. Nothing changed.')
+  const from = git('rev-parse', 'HEAD').out, before = installed()
+  writeFileSync(PENDING(), JSON.stringify({ from, to: target, digest }))
+  lock(false)
+  let moved = false
+  for (let i = 0; i < 3 && !moved; i++) {
+    if (i) pause(1000 * i)
+    moved = git('reset', '-q', '--hard', target).ok && tree('HEAD') === digest // development and credentials are ignored by Git: untouched
+  }
+  if (!moved) {
+    git('reset', '-q', '--hard', from)
+    lock(true)
+    rmSync(PENDING(), { force: true })
+    return refuse('NOT_MOVED', 'The move did not apply; the previous version is back and locked.')
+  }
+  git('remote', 'set-url', 'origin', repository)
+  git('fetch', '-q', 'origin')
+  git('branch', '-q', '--set-upstream-to=origin/main')
+  writeFileSync(ORIGIN(), repository + '\n')
+  rmSync(PENDING(), { force: true })
+  const rest = spawnSync(process.execPath, [join(ROOT, 'tools', 'setup.mjs'), '--pulled'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+  let after = {}
+  try { after = JSON.parse(rest.stdout) } catch { /* reported below */ }
+  if (lstatSync(join(ROOT, 'AGENTS.md')).mode & 0o222) lock(true)
+  return { status: 'MOVED', from: before, to: installed(), repository, kept: ['development', 'credentials'], ...(recovered && { recovered }),
+    problems: after.problems ?? ['The new version did not finish its setup; run node tools/setup.mjs.'],
+    say: 'Re-read AGENTS.md now. Tell the person in one line that the workspace moved to the new repository and that development and credentials were kept as they were.' }
+}
+
 /** Part by part: CURRENT, UPDATE_AVAILABLE or UPDATE_REQUIRED, each with its command. Checked at most once a day unless forced. */
-function updates(version, digest, minimum, force) {
+function updates(version, digest, minimum, force, repository) {
   if (!existsSync(join(ROOT, '.arcade', 'manifest.json'))) return { status: 'REFUSED', code: 'NOT_A_WORKSPACE', message: 'Run this inside a clone of the workspace.' }
   if (!parse(version) || !parse(minimum) || !digest) return { status: 'REFUSED', code: 'USAGE', message: 'Give the version, digest and minimum exactly as session_current shows them.' }
   if (!force && existsSync(CHECKED()) && Date.now() - statSync(CHECKED()).mtimeMs < DAY) return { status: 'SKIPPED', say: 'Checked within the last day.' }
   recover()
-  const node = `node ${basename(ROOT)}/tools/setup.mjs`
+  const node = `node ${quoted()}/tools/setup.mjs`
   const have = installed(), changed = !!git('status', '--porcelain').out
   const parts = {}
   parts.workspace = compare(have, version) >= 0 ? { state: 'CURRENT', version: have }
     : { state: compare(have, minimum) < 0 ? 'UPDATE_REQUIRED' : 'UPDATE_AVAILABLE', version: have, latest: version,
         command: changed ? null : `${node} update --version ${version} --tree ${digest}`, ...(changed && { blocked: CHANGED }) }
-  for (const t of wanted()) parts[t.tool] = has(t.tool, t.version) ? { state: 'CURRENT', version: t.version } : { state: 'UPDATE_REQUIRED', version: t.version, command: node }
-  parts['arcade-index'] = java() >= 21 && existsSync(join(homedir(), '.cache', 'arcade-index')) ? { state: 'CURRENT' } : { state: 'UPDATE_REQUIRED', command: node }
+  // releases come only from the repository Arcade names; a workspace cloned elsewhere (the old private one) gets none
+  if (repository && plain(origin()) !== plain(repository)) {
+    parts.workspace = { state: 'MOVE_REQUIRED', version: have, latest: version, repository: origin(),
+      say: `This workspace was cloned from ${origin()}, which gets no new releases; they come from ${repository}. The command moves it there, verified, `
+        + 'and keeps development and credentials exactly as they are. Never delete those folders.',
+      command: changed ? null : `${node} move --tree ${digest} --repository ${repository}`, ...(changed && { blocked: CHANGED }) }
+  }
+  // without Go or Java a tool cannot be installed; that is NOT_INSTALLED, an optional function, not an update
+  const goes = goRuns()
+  for (const t of wanted()) parts[t.tool] = has(t.tool, t.version) ? { state: 'CURRENT', version: t.version }
+    : goes ? { state: 'UPDATE_REQUIRED', version: t.version, command: node } : { state: 'NOT_INSTALLED', version: t.version, needs: 'go' }
+  parts['arcade-index'] = java() >= 21 && existsSync(join(homedir(), '.cache', 'arcade-index')) ? { state: 'CURRENT' }
+    : java() >= 21 ? { state: 'UPDATE_REQUIRED', command: node } : { state: 'NOT_INSTALLED', needs: 'java' }
   const log = tool('logger.mjs', 'status'), credentials = tool('credentials.mjs', 'status')
   const signIn = `${node} --arcade <Arcade address>`
   parts.permissions = log.problem === 'SIGN_IN_AGAIN' || credentials.status === 'SIGN_IN_AGAIN'
     ? { state: 'UPDATE_REQUIRED', say: 'Sign in again: the person answers in the browser.', command: signIn } : { state: 'CURRENT' }
   const machine = []
   const need = (program, ok, found, wantedText, how) => { if (!ok) machine.push({ program, found, needed: wantedText, command: how, say: 'Ask the person before changing it.' }) }
-  need('node', Number(process.versions.node.split('.')[0]) >= 24, process.versions.node, '24 or later', MAC ? 'brew install node@24' : 'install Node 24 from nodejs.org')
-  need('java', java() >= 21, String(java() || 'none'), '21 or later', MAC ? 'brew install openjdk@21' : 'install Java 21')
+  need('node', Number(process.versions.node.split('.')[0]) >= 24, process.versions.node, '24 or later', installing('node'))
+  need('java', java() >= 21, String(java() || 'none'), '21 or later', installing('java'))
   const go = /go(\d+)\.(\d+)/.exec(run('go', ['version']).out)
-  need('go', go && (Number(go[1]) > 1 || Number(go[2]) >= 27), go ? `${go[1]}.${go[2]}` : 'none', '1.27 or later', MAC ? 'brew install go' : 'install Go from go.dev')
+  need('go', go && (Number(go[1]) > 1 || Number(go[2]) >= 27), go ? `${go[1]}.${go[2]}` : 'none', '1.27 or later', installing('go'))
   writeFileSync(CHECKED(), new Date().toISOString())
-  const worst = Object.values(parts).some(p => p.state === 'UPDATE_REQUIRED') ? 'UPDATE_REQUIRED' : Object.values(parts).some(p => p.state === 'UPDATE_AVAILABLE') ? 'UPDATE_AVAILABLE' : 'CURRENT'
+  const worst = Object.values(parts).some(p => ['UPDATE_REQUIRED', 'MOVE_REQUIRED'].includes(p.state)) ? 'UPDATE_REQUIRED' : Object.values(parts).some(p => p.state === 'UPDATE_AVAILABLE') ? 'UPDATE_AVAILABLE' : 'CURRENT'
   return { status: worst, parts, machine, say: 'Run these between steps, never in the middle of one. They need no new question; programs on this computer (git, node, go, java) need the person\'s yes.' }
 }
 
@@ -283,13 +436,15 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
   const args = process.argv.slice(2)
   const at = args.indexOf('--arcade'), arcade = at < 0 ? null : args[at + 1]
   const value = name => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1] }
+  if (args[0] === 'move' && value('--workspace')) ROOT = realpathSync(resolve(value('--workspace')))
   const result = args[0] === 'status' ? status()
+    : args[0] === 'move' ? move(value('--tree'), value('--repository'))
     : args[0] === 'update' ? update(value('--version'), value('--tree'))
-    : args[0] === 'updates' ? updates(value('--version'), value('--tree'), value('--minimum'), args.includes('--force'))
+    : args[0] === 'updates' ? updates(value('--version'), value('--tree'), value('--minimum'), args.includes('--force'), value('--repository'))
     : args.length && !args[0].startsWith('--')
     ? { status: 'REFUSED', code: 'USAGE', message: `Run ${basename(process.argv[1])} --arcade <URL>, or status.` } : setup(arcade, args.includes('--pulled'))
   if (result) {
     console.log(JSON.stringify(result, null, 2))
-    if (!['READY', 'UPDATED', 'CURRENT', 'UPDATE_AVAILABLE', 'UPDATE_REQUIRED', 'SKIPPED'].includes(result.status)) process.exitCode = result.status === 'REFUSED' ? 2 : 1
+    if (!['READY', 'UPDATED', 'MOVED', 'NOT_NEEDED', 'CURRENT', 'UPDATE_AVAILABLE', 'UPDATE_REQUIRED', 'SKIPPED'].includes(result.status)) process.exitCode = result.status === 'REFUSED' ? 2 : 1
   }
 }

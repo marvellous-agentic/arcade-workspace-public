@@ -7,6 +7,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { startable } from './signin.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const toolset = JSON.parse(readFileSync(join(here, 'toolset.json'), 'utf8'))
@@ -14,11 +15,18 @@ const sha256 = data => createHash('sha256').update(data).digest('hex')
 
 // A machine tool comes from the managed cache when set, then Go's program folder, then PATH.
 const folders = [process.env.ARCADE_TOOL_CACHE, process.env.GOBIN, join(homedir(), 'go', 'bin')].filter(Boolean)
+const WINDOWS = process.platform === 'win32'
 function run(command, args, cwd) {
-  const file = process.platform === 'win32' ? `${command}.exe` : command
-  const out = spawnSync(folders.map(folder => join(folder, file)).find(existsSync) ?? command, args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20 })
+  const file = WINDOWS ? `${command}.exe` : command
+  const start = startable(folders.map(folder => join(folder, file)).find(existsSync) ?? command, args)
+  const out = spawnSync(start.file, start.args, { ...start.options, cwd, encoding: 'utf8', maxBuffer: 64 << 20, windowsHide: true })
   return { missing: out.error?.code === 'ENOENT', code: out.status, stdout: out.stdout ?? '', stderr: out.stderr ?? '' }
 }
+// Java reads its command line in the computer's old code page on Windows, so a folder with Burmese or other letters
+// outside it would arrive broken. Paths to Java (and Maven, which is Java) go relative to the project, in / form.
+const forJava = (dir, path) => WINDOWS ? relative(dir, path).split('\\').join('/') : path
+// The project's own Maven wrapper comes first, so it runs the Maven version the project chose.
+const maven = dir => [WINDOWS ? 'mvnw.cmd' : 'mvnw'].map(n => join(dir, n)).find(existsSync) ?? 'mvn'
 const text = out => (out.stdout + out.stderr).trim()
 const versionIn = out => text(out).match(/\d+\.\d+(\.\d+)?/)?.[0]
 const notReady = reason => ({ result: 'NOT_READY', reason })
@@ -53,13 +61,13 @@ const tools = {
   },
   spotless(dir) {
     if (!readFileSync(join(dir, 'pom.xml'), 'utf8').includes('spotless-maven-plugin')) return notReady('the project does not configure Spotless')
-    const out = run('mvn', ['-o', '-B', 'spotless:check'], dir)
+    const out = run(maven(dir), ['-o', '-B', 'spotless:check'], dir)
     if (out.missing) return notReady('mvn is not installed')
     return judge(out, out.code === 0, text(out).includes('format violations'), text(out).match(/spotless[^\s:]*:([\d.]+):check/)?.[1])
   },
   checkstyle(dir, spec) {
-    const out = run('mvn', ['-o', '-B', `org.apache.maven.plugins:maven-checkstyle-plugin:${spec.version}:check`,
-      `-Dcheckstyle.config.location=${join(here, spec.config)}`, '-Dcheckstyle.includeTestSourceDirectory=true',
+    const out = run(maven(dir), ['-o', '-B', `org.apache.maven.plugins:maven-checkstyle-plugin:${spec.version}:check`,
+      `-Dcheckstyle.config.location=${forJava(dir, join(here, spec.config))}`, '-Dcheckstyle.includeTestSourceDirectory=true',
       '-Dcheckstyle.violationSeverity=error', '-Dcheckstyle.consoleOutput=true'], dir)
     if (out.missing) return notReady('mvn is not installed')
     return judge(out, out.code === 0, /Checkstyle violation/.test(text(out)), spec.version)
@@ -84,7 +92,7 @@ const tools = {
     return judge(out, out.code === 0, out.code === 9, spec.version)
   },
   'arcade-index'(dir) {
-    const out = run('java', ['-jar', join(here, 'arcade-index.jar'), 'build'], dir)
+    const out = run('java', ['-jar', forJava(dir, join(here, 'arcade-index.jar')), 'build'], dir)
     if (out.missing) return notReady('java is not installed')
     // It builds the code index. It does not judge architecture rules, so it is never PASSED.
     return out.code === 0 && /, 0 failed/.test(out.stdout) ? { result: 'SCANNED', summary: text(out).slice(-600) } : notReady(text(out).slice(-600))
