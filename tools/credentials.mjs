@@ -4,6 +4,7 @@
 //   node tools/credentials.mjs connect --arcade <https URL>
 //   node tools/credentials.mjs sync | status | off
 //   node tools/credentials.mjs define --env local|staging|prod KEY --for "what it is for" [--how "how to get it"]
+//        KEY in small letters, such as kpay.test-password
 //   node tools/credentials.mjs fill --env ENV [KEY ...]           opens the window; without keys, everything still empty
 //   node tools/credentials.mjs run --env ENV NAME=KEY ... -- command [arguments]
 //   node tools/credentials.mjs share                              gives production values to people named later
@@ -19,7 +20,7 @@ import { createServer } from 'node:http'
 import { homedir, hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { address, browse, call, lock, outside, privateDir, put, read, real, Refusal, refuse, renewed, signIn, startable, write } from './signin.mjs'
+import { address, browse, call, helped, lock, outside, privateDir, put, read, real, Refusal, refuse, renewed, signIn, startable, write } from './signin.mjs'
 
 const TOOL = fileURLToPath(import.meta.url), ROOT = dirname(dirname(TOOL)), FOLDER = join(ROOT, 'credentials')
 const ENVIRONMENTS = ['LOCAL', 'STAGING', 'PROD']
@@ -347,7 +348,7 @@ async function main([command, ...rest]) {
   const out = await (work ?? (() => refuse('USAGE', 'Commands: connect, sync, status, define, fill, run, share, recovery, recover, off.')))()
   if (out) console.log(JSON.stringify(out, null, 2))
 }
-if (process.argv[1] && real(process.argv[1]) === real(TOOL)) {
+if (process.argv[1] && real(process.argv[1]) === real(TOOL) && !helped(TOOL)) {
   main(process.argv.slice(2)).catch(e => {
     if (!(e instanceof Refusal)) throw e
     // run's output belongs to the program it starts

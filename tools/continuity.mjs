@@ -15,7 +15,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { privateDir } from './signin.mjs'
+import { fileURLToPath } from 'node:url'
+import { helped, privateDir } from './signin.mjs'
 
 const HANDLE = /^[A-Za-z0-9][A-Za-z0-9_:.@/#-]{0,199}$/ // the same as Arcade's MCP "handle"
 const FLOOR = 0.10 // AO-01 pilot floor: stop starting new model work at or below 10% of a reported window
@@ -212,7 +213,7 @@ function live(work) {
   return unit
 }
 
-if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('continuity.mjs')) {
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('continuity.mjs')) if (!helped(fileURLToPath(import.meta.url))) {
   try {
     console.log(JSON.stringify(run(process.argv.slice(2)), null, 2))
   } catch (e) {

@@ -12,6 +12,13 @@ export class Refusal extends Error {
 export const refuse = (code, message) => { throw new Refusal(code, message) }
 
 export const real = path => { try { return realpathSync(path) } catch { return resolve(path) } }
+/** Answers `help` with the comment at the top of the tool, so nobody has to read its code. */
+export function helped(tool) {
+  if (!['help', '--help', '-h'].includes(process.argv[2])) return false
+  const lines = readFileSync(tool, 'utf8').split(/\r?\n/)
+  console.log(lines.slice(0, lines.findIndex(l => !l.startsWith('//'))).map(l => l.replace(/^\/\/ ?/, '')).join('\n'))
+  return true
+}
 export const read = file => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null } }
 /**
  * The folder the person opened for this work: the one that holds the workspace. Null when that is a folder for

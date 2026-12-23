@@ -21,7 +21,7 @@ import { homedir } from 'node:os'
 import { connect } from 'node:net'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { privateDir, read, real, refuse, Refusal, startable, write } from './signin.mjs'
+import { helped, privateDir, read, real, refuse, Refusal, startable, write } from './signin.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const WINDOWS = process.platform === 'win32'
@@ -773,7 +773,7 @@ async function main(argv) {
   }
 }
 
-main(process.argv.slice(2)).then(code => { process.exitCode = code }, e => {
+if (!helped(fileURLToPath(import.meta.url))) main(process.argv.slice(2)).then(code => { process.exitCode = code }, e => {
   if (!(e instanceof Refusal)) throw e
   console.error(`${e.code}: ${e.message}`)
   process.exitCode = 2

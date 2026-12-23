@@ -19,7 +19,7 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readd
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { again, pause, personSid, privateDir, startable, system32, workingFolder } from './signin.mjs'
+import { again, helped, pause, personSid, privateDir, startable, system32, workingFolder } from './signin.mjs'
 
 const TOOLS = dirname(fileURLToPath(import.meta.url))
 let ROOT = dirname(TOOLS) // move may name another workspace: Arcade's command runs a newer setup from outside it
@@ -292,7 +292,9 @@ function setup(arcade, pulled) {
     const answer = tool('logger.mjs', 'install', '--arcade', arcade)
     if (answer.status !== 'INSTALLED' && answer.code !== 'DECLINED') problems.push(`The prompt log is off: ${answer.message ?? 'it did not start.'}`)
   }
-  return { ...status(), problems }
+  const done = { ...status(), problems }
+  if (!pulled) done.next = 'Setup is over. Tell the person what is ready, what they allowed or declined and any problem, and to start a new conversation in this folder for their work: it starts clean and follows Arcade. From here on keep only that result; the setup steps, their output and any tool code can be dropped.'
+  return done
 }
 
 /**
@@ -478,7 +480,7 @@ function updates(version, digest, minimum, force, repository) {
   return { status: worst, parts, machine, say: 'Run these between steps, never in the middle of one. They need no new question; programs on this computer (git, node, go, java) need the person\'s yes.' }
 }
 
-if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
+if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url)) && !helped(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2)
   const at = args.indexOf('--arcade'), arcade = at < 0 ? null : args[at + 1]
   const value = name => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1] }

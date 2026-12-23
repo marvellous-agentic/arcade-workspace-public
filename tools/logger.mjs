@@ -15,7 +15,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { address, call, lock, outside, privateDir, read, real, Refusal, refuse, renewed, signIn, workingFolder, write } from './signin.mjs'
+import { address, call, helped, lock, outside, privateDir, read, real, Refusal, refuse, renewed, signIn, workingFolder, write } from './signin.mjs'
 
 const TOOL = fileURLToPath(import.meta.url)
 const DAY = 86_400_000, KEEP_DAYS = 30, MAX_PROMPT = 20_000, BATCH = 20
@@ -286,7 +286,7 @@ async function main([command, ...rest]) {
   const run = { install: () => install(flags.arcade.at(-1), flags.folder), status, send, off }[command]
   console.log(JSON.stringify(await (run ?? (() => refuse('USAGE', 'Commands: install, status, send, off.')))(), null, 2))
 }
-if (process.argv[1] && real(process.argv[1]) === real(TOOL)) {
+if (process.argv[1] && real(process.argv[1]) === real(TOOL) && !helped(TOOL)) {
   main(process.argv.slice(2)).catch(e => {
     if (!(e instanceof Refusal)) throw e
     console.log(JSON.stringify({ status: 'REFUSED', code: e.code, message: e.message }, null, 2))

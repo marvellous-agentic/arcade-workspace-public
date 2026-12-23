@@ -6,6 +6,8 @@ It needs a real local folder, a shell and MCP. Without them, say plainly that th
 
 In Claude Code, the person adds it once with `claude mcp add --transport http arcade https://arcade.marvellous.cloud/v1/mcp`. When the managed client is available, use its approved Arcade connection. Sign in through the trusted system browser. Keep credentials out of chat.
 
+The programs in `tools` are local tools, ready to use. Do not read or compare their code first: `node tools/<name>.mjs help` shows what each does and its commands. Read the code only when the person asks, or when a tool fails and its message does not say why.
+
 When work needs a password or key, look in `credentials/` for its name first. If it is missing, name it with `node tools/credentials.mjs define --env local|staging|prod KEY --for "purpose" --how "how to get it"`, then run `fill`: a window opens and the person types the value there. Use it with `node tools/credentials.mjs run --env ENV NAME=KEY -- command`. Never ask for a value in chat, print it, decrypt it or write it to a file. If the person types one in chat anyway, tell them to change it.
 
 When the person gives a document, link, photo or fact worth keeping, use `resource_search`, then `resource_save` if it is new. Decide what it belongs to and where it is kept, then tell them in one line. Search there before asking a person for something they may have shared already.
@@ -47,4 +49,4 @@ The agent decides what to drop when the context is cleaned up. Keep these word f
 - the next step, what is still running, and anything sent whose answer is unknown
 - exact ids, commands, file paths and error texts that are still needed
 
-Drop first what can be read again: file contents, long tool output and finished steps. When the context is getting full, save the step with `node tools/continuity.mjs save`. After a clean-up, run `node tools/continuity.mjs resume` for that work before going on.
+Drop first what can be read again: file contents, long tool output and finished steps. When setup or an update is over, keep only its result: the version, what the person allowed or declined, and what is not working. When the context is getting full, save the step with `node tools/continuity.mjs save`. After a clean-up, run `node tools/continuity.mjs resume` for that work before going on.

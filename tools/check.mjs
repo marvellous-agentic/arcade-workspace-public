@@ -1,4 +1,7 @@
 // Runs the shared review tools on one project: format, names, secrets, architecture, or all.
+//
+//   node tools/check.mjs <format|names|secrets|architecture|all> <project folder> [--base <commit>] [--repository <owner/name>]
+//
 // Never installs or downloads a tool, changes a project file or sends anything. It prints JSON.
 // The same file serves the master repository and Arcade-Workspace/tools. Tests stay in each project's own build.
 import { spawnSync } from 'node:child_process'
@@ -7,7 +10,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { startable } from './signin.mjs'
+import { helped, startable } from './signin.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const toolset = JSON.parse(readFileSync(join(here, 'toolset.json'), 'utf8'))
@@ -134,7 +137,7 @@ export function check(action, project, { base, repository } = {}) {
   return { toolset: toolset.version, candidate, committed, checks, receipts }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href && !helped(fileURLToPath(import.meta.url))) {
   const [action, project, ...rest] = process.argv.slice(2), options = {}
   try {
     for (let i = 0; i < rest.length; i += 2) {
