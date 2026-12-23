@@ -143,6 +143,8 @@ function status() {
 // ---- the window: a page only this computer can open, at an address nobody is shown
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+// Arcade's mark, the same drawing as the website's arcade-mark.svg; inside the page, which may load nothing.
+const BRAND = `<header><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 48" aria-hidden="true"><path d="M8 31 L13 22.5 Q14.5 20 17.5 20 L46.5 20 Q49.5 20 51 22.5 L56 31 L56 39 Q56 41 54 42.5 L52 44 L12 44 L10 42.5 Q8 41 8 39 Z" fill="#164cf9"/><path d="M12.5 33.5 L16.5 25.5 Q17.3 24 19 24 L45 24 Q46.7 24 47.5 25.5 L51.5 33.5 Q52.2 35 50.5 35.5 L13.5 35.5 Q11.8 35 12.5 33.5 Z" fill="#fdfdfd"/><ellipse cx="20" cy="31" rx="5.6" ry="2.6" fill="#164cf9"/><ellipse cx="20" cy="30.6" rx="2.2" ry="1" fill="#d6eeff"/><rect x="18.6" y="16" width="2.8" height="15" rx="1.2" fill="#164cf9"/><circle cx="20" cy="12.5" r="8.5" fill="#164cf9"/><ellipse cx="38" cy="31" rx="10.2" ry="3.6" fill="#164cf9"/><path d="M29.8 26 Q29.8 21.8 38 21.8 Q46.2 21.8 46.2 26 L46.2 29.6 Q46.2 32.4 38 32.4 Q29.8 32.4 29.8 29.6 Z" fill="#fc6323"/></svg><b>Arcade</b><span>by Marvellous</span></header>`
 async function ask(title, body, button) {
   const path = `/${randomBytes(32).toString('base64url')}`, nonce = randomBytes(16).toString('base64')
   let answer
@@ -153,10 +155,10 @@ async function ask(title, body, button) {
     const head = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'same-origin', 'x-content-type-options': 'nosniff', connection: 'close',
       'content-security-policy': `default-src 'none'; style-src 'nonce-${nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` }
     const page = inner => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title><style nonce="${nonce}">
-      body{font:15px/1.5 system-ui;max-width:40rem;margin:2.5rem auto;padding:0 1rem;color:#1c1c1e;background:#fff}h1{font-size:1.3rem}label{display:block;margin:1.2rem 0 .3rem;font-weight:600}
+      body{font:15px/1.5 system-ui;max-width:40rem;margin:2.5rem auto;padding:0 1rem;color:#10152c;background:#fff}header{display:flex;align-items:center;gap:.7rem;margin-bottom:1.6rem}header svg{width:58px}header b{font-size:1.7rem;letter-spacing:-.5px}header span{color:#5b6178;font-weight:600}h1{font-size:1.3rem}label{display:block;margin:1.2rem 0 .3rem;font-weight:600}
       small{display:block;font-weight:400;color:#666}textarea,input[type=text]{width:100%;box-sizing:border-box;font:14px ui-monospace,monospace;padding:.5rem;border:1px solid #999;border-radius:6px}
-      textarea{-webkit-text-security:disc}form:has(#show:checked) textarea{-webkit-text-security:none}button{font:inherit;padding:.5rem 1.2rem;margin:1.2rem .5rem 0 0}code{word-break:break-all}
-      .inline{display:inline;font-weight:400}.new{color:#a15c00;font-weight:600}@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#eee}small{color:#aaa}textarea,input[type=text]{background:#2c2c2e;color:#eee}}</style></head><body>${inner}</body></html>`
+      textarea{-webkit-text-security:disc}form:has(#show:checked) textarea{-webkit-text-security:none}button{font:inherit;padding:.55rem 1.3rem;margin:1.2rem .5rem 0 0;border:1px solid #d5dbea;border-radius:10px;background:none;color:inherit}button[value=yes]{background:#164cf9;border-color:#164cf9;color:#fff;font-weight:650}code{word-break:break-all}
+      .inline{display:inline;font-weight:400}.new{color:#a15c00;font-weight:600}@media(prefers-color-scheme:dark){body{background:#0b0f20;color:#e7eaf3}small,header span{color:#a3abc0}textarea,input[type=text]{background:#141a33;color:#e7eaf3;border-color:#303a60}button{border-color:#303a60}.new{color:#f0a050}}</style></head><body>${BRAND}${inner}</body></html>`
     if (q.method === 'GET') { r.writeHead(200, head).end(page(`<h1>${esc(title)}</h1><form method="post" autocomplete="off">${body}<button name="answer" value="yes">${esc(button)}</button><button name="answer" value="no" formnovalidate>Cancel</button></form>`)); return }
     if (q.method !== 'POST' || q.headers.origin !== `http://${own}`) { r.writeHead(403).end(); return }
     const parts = []
