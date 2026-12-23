@@ -2,6 +2,7 @@
 //
 //   node tools/setup.mjs --arcade <https URL>   create folders, install the programs, lock, connect credentials, ask about the prompt log
 //   node tools/setup.mjs status                 what is ready; changes nothing
+//   node tools/setup.mjs folder                 put Arcade's lines in the folder that holds the workspace, so agents opened there follow it
 //   node tools/setup.mjs updates --version V --tree T --minimum M [--force]   what is out of date, part by part, with the command for each
 //   node tools/setup.mjs update --version V --tree T                          move to release V, verified against T, the digest Arcade gives
 //   node tools/setup.mjs move --tree T --repository R [--workspace DIR]       move to the repository Arcade names, verified against T
@@ -18,7 +19,7 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readd
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { again, pause, personSid, privateDir, startable, system32 } from './signin.mjs'
+import { again, pause, personSid, privateDir, startable, system32, workingFolder } from './signin.mjs'
 
 const TOOLS = dirname(fileURLToPath(import.meta.url))
 let ROOT = dirname(TOOLS) // move may name another workspace: Arcade's command runs a newer setup from outside it
@@ -111,6 +112,42 @@ function missingFunctions(parts) {
 // The workspace folder as the commands name it, in quotes when it has spaces or other letters; the same in PowerShell, cmd and Git Bash.
 const quoted = () => /^[\w.-]+$/.test(basename(ROOT)) ? basename(ROOT) : `"${basename(ROOT)}"`
 
+// The folder that holds the workspace is the one people open, so its CLAUDE.md (Claude Code) and AGENTS.md (other agents)
+// lead to the workspace's own AGENTS.md. Claude Code reads that again at every start and after every context clean-up.
+// Only the marked lines are ours; the person's own text in these files stays as it is.
+const START = '<!-- arcade:start -->', END = '<!-- arcade:end -->'
+const LEADS = ['CLAUDE.md', 'AGENTS.md']
+const lines = () => `${START}
+# Arcade
+
+@${basename(ROOT).replaceAll(' ', '\\ ')}/AGENTS.md
+
+This folder is an Arcade working folder. If the text of ${basename(ROOT)}/AGENTS.md is not shown above, read it first. Follow it; its paths start from ${basename(ROOT)}. Before working in a project, also read that project's own AGENTS.md or CLAUDE.md.
+${END}`
+const marked = text => { const a = text.indexOf(START), b = text.indexOf(END); return a >= 0 && b > a ? [a, b + END.length] : null }
+const textOf = file => existsSync(file) ? readFileSync(file, 'utf8') : ''
+function folderState() {
+  const folder = workingFolder(ROOT)
+  if (!folder) return 'NOT_USED'
+  const have = LEADS.map(n => { const text = textOf(join(folder, n)), at = marked(text); return at ? text.slice(...at) === lines() ? 'READY' : 'OLD' : 'MISSING' })
+  return have.includes('MISSING') ? 'MISSING' : have.includes('OLD') ? 'OLD' : 'READY'
+}
+/** Writes the marked lines. With `refresh`, only where they already are: a new release never adds files nobody agreed to. */
+function prepareFolder(refresh) {
+  const folder = workingFolder(ROOT)
+  if (!folder) {
+    return { status: 'NOT_USED', say: `The workspace sits in a folder for everything (${dirname(ROOT)}), so nothing was written there. Open ${ROOT} itself in the agent, or keep the workspace in a folder of its own.` }
+  }
+  const written = []
+  for (const name of LEADS) {
+    const file = join(folder, name), text = textOf(file), at = marked(text)
+    if (!at && refresh) continue
+    const next = at ? text.slice(0, at[0]) + lines() + text.slice(at[1]) : text.trim() ? `${text.trimEnd()}\n\n${lines()}\n` : `${lines()}\n`
+    if (next !== text) { again(() => writeFileSync(file, next)); written.push(name) }
+  }
+  return { status: 'READY', folder, written, say: 'Start new conversations in this folder; they follow Arcade from the first message.' }
+}
+
 function status() {
   recover()
   const changed = git('status', '--porcelain').out
@@ -123,12 +160,13 @@ function status() {
     development: existsSync(join(ROOT, 'development')) ? 'READY' : 'MISSING',
     ...Object.fromEntries(wanted().map(t => [t.tool, has(t.tool, t.version) ? 'READY' : 'MISSING'])),
     'arcade-index': java() >= 21 && existsSync(join(homedir(), '.cache', 'arcade-index')) ? 'READY' : 'MISSING',
+    'working-folder': folderState(),
     credentials: tool('credentials.mjs', 'status').status ?? 'NOT_CONNECTED',
     'prompt-log': recording,
   }
   const where = process.env.ARCADE_SETUP_TEST_MACHINE === '1' ? {} : place(ROOT)
   const folder = ['MOUNTED_FOLDER', 'NETWORK_FOLDER'].includes(where.code) ? { place: where.code, message: where.message } : {}
-  const ready = !folder.place && !Object.entries(parts).some(([k, v]) => !['prompt-log', 'credentials', ...Object.keys(OPTIONAL)].includes(k) && ['CHANGED', 'OPEN', 'MISSING'].includes(v))
+  const ready = !folder.place && !Object.entries(parts).some(([k, v]) => !['prompt-log', 'credentials', 'working-folder', ...Object.keys(OPTIONAL)].includes(k) && ['CHANGED', 'OPEN', 'MISSING'].includes(v))
   return { status: ready ? 'READY' : 'NOT_READY', ...parts, ...folder, missing: missingFunctions(parts),
     say: 'Nothing runs in the background. The programs run when a check, the code map or a save is asked for. A function listed under missing is not available until its program is installed; everything else is.' }
 }
@@ -223,6 +261,10 @@ function setup(arcade, pulled) {
   mkdirSync(join(ROOT, 'development'), { recursive: true })
   mkdirSync(join(ROOT, 'credentials'), { recursive: true, mode: 0o700 })
   privateDir(join(ROOT, 'credentials')) // owner-only on Windows too
+  try {
+    const folder = prepareFolder(pulled)
+    if (folder.status === 'NOT_USED' && !pulled) problems.push(folder.say)
+  } catch (e) { problems.push(`The working folder is not prepared (${e.code ?? e.message}); run node ${quoted()}/tools/setup.mjs folder.`) }
   say('2/6 Locking the shared files')
   lock(true)
   say('3/6 Installing the check programs')
@@ -417,6 +459,10 @@ function updates(version, digest, minimum, force, repository) {
     : goes ? { state: 'UPDATE_REQUIRED', version: t.version, command: node } : { state: 'NOT_INSTALLED', version: t.version, needs: 'go' }
   parts['arcade-index'] = java() >= 21 && existsSync(join(homedir(), '.cache', 'arcade-index')) ? { state: 'CURRENT' }
     : java() >= 21 ? { state: 'UPDATE_REQUIRED', command: node } : { state: 'NOT_INSTALLED', needs: 'java' }
+  const folder = folderState()
+  parts['working-folder'] = folder === 'MISSING' || folder === 'OLD'
+    ? { state: 'UPDATE_AVAILABLE', command: `${node} folder`, say: 'Ask the person first: it adds a few marked lines to CLAUDE.md and AGENTS.md in the folder that holds the workspace, so every new conversation there follows Arcade.' }
+    : { state: 'CURRENT' }
   const log = tool('logger.mjs', 'status'), credentials = tool('credentials.mjs', 'status')
   const signIn = `${node} --arcade <Arcade address>`
   parts.permissions = log.problem === 'SIGN_IN_AGAIN' || credentials.status === 'SIGN_IN_AGAIN'
@@ -438,13 +484,14 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
   const value = name => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1] }
   if (args[0] === 'move' && value('--workspace')) ROOT = realpathSync(resolve(value('--workspace')))
   const result = args[0] === 'status' ? status()
+    : args[0] === 'folder' ? existsSync(join(ROOT, '.arcade', 'manifest.json')) ? prepareFolder(false) : { status: 'REFUSED', code: 'NOT_A_WORKSPACE', message: 'Run this inside a clone of the workspace.' }
     : args[0] === 'move' ? move(value('--tree'), value('--repository'))
     : args[0] === 'update' ? update(value('--version'), value('--tree'))
     : args[0] === 'updates' ? updates(value('--version'), value('--tree'), value('--minimum'), args.includes('--force'), value('--repository'))
     : args.length && !args[0].startsWith('--')
-    ? { status: 'REFUSED', code: 'USAGE', message: `Run ${basename(process.argv[1])} --arcade <URL>, or status.` } : setup(arcade, args.includes('--pulled'))
+    ? { status: 'REFUSED', code: 'USAGE', message: `Run ${basename(process.argv[1])} --arcade <URL>, folder or status.` } : setup(arcade, args.includes('--pulled'))
   if (result) {
     console.log(JSON.stringify(result, null, 2))
-    if (!['READY', 'UPDATED', 'MOVED', 'NOT_NEEDED', 'CURRENT', 'UPDATE_AVAILABLE', 'UPDATE_REQUIRED', 'SKIPPED'].includes(result.status)) process.exitCode = result.status === 'REFUSED' ? 2 : 1
+    if (!['READY', 'UPDATED', 'MOVED', 'NOT_NEEDED', 'CURRENT', 'UPDATE_AVAILABLE', 'UPDATE_REQUIRED', 'SKIPPED', 'NOT_USED'].includes(result.status)) process.exitCode = result.status === 'REFUSED' ? 2 : 1
   }
 }

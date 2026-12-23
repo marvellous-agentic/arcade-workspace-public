@@ -15,7 +15,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { address, call, lock, outside, privateDir, read, real, Refusal, refuse, renewed, signIn, write } from './signin.mjs'
+import { address, call, lock, outside, privateDir, read, real, Refusal, refuse, renewed, signIn, workingFolder, write } from './signin.mjs'
 
 const TOOL = fileURLToPath(import.meta.url)
 const DAY = 86_400_000, KEEP_DAYS = 30, MAX_PROMPT = 20_000, BATCH = 20
@@ -83,7 +83,12 @@ const inside = (folder, path) => {
   const r = relative(real(folder), real(path))
   return r === '' || (!isAbsolute(r) && r !== '..' && !r.startsWith(`..${sep}`))
 }
-function project(folders, cwd) {
+// Work here is the workspace, folders the person named, and the folder that holds the workspace when the agent is opened
+// exactly there; other folders beside the workspace are not recorded.
+const working = (account, cwd) => !!account.beside && real(cwd) === account.beside
+const recorded = (account, cwd) => working(account, cwd) || account.folders.some(f => inside(f, cwd))
+function project({ folders, beside }, cwd) {
+  if (!folders.some(f => inside(f, cwd))) return basename(beside)
   const root = folders.filter(f => inside(f, cwd)).sort((a, b) => b.length - a.length)[0] // the closest one
   const parts = relative(real(root), real(cwd)).split(sep).filter(Boolean)
   return (parts[0] === 'development' ? parts[1] : parts[0]) ?? basename(real(root))
@@ -99,7 +104,7 @@ const size = file => { try { return statSync(file).size } catch { return 0 } }
 
 function hook(input) {
   const account = read(accountFile())
-  if (!account || !input.cwd || !account.folders.some(f => inside(f, input.cwd))) return null
+  if (!account || !input.cwd || !recorded(account, input.cwd)) return null
   if (!/^[\w-]{1,100}$/.test(input.session_id ?? '')) return null
   if (input.hook_event_name === 'UserPromptSubmit') {
     if (/^\s*<task-notification>/.test(input.prompt ?? '')) return null // the app speaking, not the person
@@ -109,7 +114,7 @@ function hook(input) {
     const at = size(input.transcript_path), before = read(sessionFile(input.session_id))
     const previous = before && read(before.file)
     if (previous) write(before.file, { ...previous, local: { ...previous.local, end: at } })
-    write(file, { id, app: 'claude-code', session: input.session_id, project: project(account.folders, input.cwd).slice(0, 100), work: currentWork(),
+    write(file, { id, app: 'claude-code', session: input.session_id, project: project(account, input.cwd).slice(0, 100), work: currentWork(),
       prompt: clean(input.prompt ?? '') || '[empty]', prompted_at: now.toISOString(), model: null, tokens: null,
       local: { transcript: input.transcript_path ?? null, start: at, end: null, answered: false, sent: null } })
     write(sessionFile(input.session_id), { file })
@@ -242,18 +247,20 @@ const hooked = () => EVENTS.every(e => (read(settingsFile())?.hooks?.[e] ?? []).
 async function install(arcade, extra) {
   address(arcade)
   const folders = [dirname(dirname(TOOL)), ...extra].map(f => existsSync(f) ? realpathSync(f) : refuse('NO_FOLDER', `${f} does not exist.`))
+  const beside = workingFolder(dirname(dirname(TOOL)))
+  if (beside) console.error(`Also recorded: prompts typed in an agent opened in ${beside}, the folder that holds the workspace.`)
   home()
   const account = await signIn({ arcade, scope: 'prompt.write', name: 'Arcade prompt log', stays: 'The prompt log stays off.' })
-  write(accountFile(), { ...account, folders: [...new Set(folders)], since: new Date().toISOString() })
+  write(accountFile(), { ...account, folders: [...new Set(folders)], beside, since: new Date().toISOString() })
   settings(true)
   rmSync(noteFile(), { force: true })
-  return { status: 'INSTALLED', folders, say: 'Restart open agent sessions. Only prompts typed in these folders are recorded. Run off to stop.' }
+  return { status: 'INSTALLED', folders, beside, say: 'Restart open agent sessions. Only prompts typed in these folders are recorded, and in the folder that holds the workspace when the agent is opened there. Run off to stop.' }
 }
 function status() {
   const account = read(accountFile())
   let waiting = 0, kept = 0
   for (const { record } of records()) { kept++; if (record.local.sent !== digest(record)) waiting++ }
-  return { status: account && hooked() ? 'ON' : 'OFF', arcade: account?.arcade ?? null, folders: account?.folders ?? [], kept, waiting, problem: read(noteFile())?.code ?? null }
+  return { status: account && hooked() ? 'ON' : 'OFF', arcade: account?.arcade ?? null, folders: account?.folders ?? [], beside: account?.beside ?? null, kept, waiting, problem: read(noteFile())?.code ?? null }
 }
 function off() {
   settings(false)

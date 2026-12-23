@@ -3,7 +3,8 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { delimiter, dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 
 export class Refusal extends Error {
   constructor(code, message) { super(message); this.code = code }
@@ -12,6 +13,16 @@ export const refuse = (code, message) => { throw new Refusal(code, message) }
 
 export const real = path => { try { return realpathSync(path) } catch { return resolve(path) } }
 export const read = file => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null } }
+/**
+ * The folder the person opened for this work: the one that holds the workspace. Null when that is a folder for
+ * everything, such as the home folder, Desktop or Documents, where Arcade's instructions and prompt log do not belong.
+ */
+export function workingFolder(workspace) {
+  const folder = dirname(real(workspace)), home = real(homedir())
+  const everything = dirname(folder) === folder || home === folder || home.startsWith(folder.endsWith(sep) ? folder : folder + sep)
+    || /^(desktop|documents|downloads|public|onedrive.*|dropbox|google ?drive|my drive|icloud drive|com~apple~clouddocs)$/i.test(basename(folder))
+  return everything ? null : folder
+}
 export function put(file, text) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
   const next = `${file}.${process.pid}.tmp`
