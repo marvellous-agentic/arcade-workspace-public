@@ -24,6 +24,8 @@ Start with the current assignment and the authorized brief. Work only within the
 
 Clone each assigned project into development. When a tool is missing, ask Arcade for the setup commands (`workspace_setup`), show them to the person and run them after they agree. Setup includes the prompt log (`tools/logger.mjs`), which records what the person types here and the tokens used. Tell the person so first. Only the person answers its browser question; if they decline, continue without it.
 
+For running, testing or Git across repos, use `tools/run.mjs` first (guide: `tools/run.md`); type separate commands only when it has none.
+
 Before returning work, run the shared checks from this folder with `node tools/check.mjs all development/<project>`. Run the project's own tests with its own build. A NOT_READY result is missing proof, so report it. Send each printed receipt to Arcade unchanged with `receipt_report`. Never edit or unlock the shared files or download a replacement.
 
 If the connection or permission is missing, use the approved company support route. Do not change this workspace to obtain access.
