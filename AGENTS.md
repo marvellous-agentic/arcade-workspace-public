@@ -18,8 +18,6 @@ For a project received from another company, before building something missing, 
 
 For how the company does a step, read its procedure: `context_retrieve` with topic `procedure` lists them, and with the id gives one section. Read only the section for the step you are on.
 
-When nothing is assigned to the person, say so, then explain in plain words what you can do for them with Arcade and what they can ask, from `can_ask` in `work_next`.
-
 Before you change code, ask which engineering standards apply: `context_retrieve` with topic `standards` for your assignment, or with the kinds and profile of the change when there is no assignment yet. Read a rule's full section by its id when you need it. Most standards are in shadow or pilot: follow them as guidance and report where you could not. When you propose a plan, include `change` with its kinds, profile and changed areas, so the right standards are chosen.
 
 Updates: at the start of a conversation, at most once a day and never in the middle of a step, run the `update.check` command `session_current` gives, then each command it lists. They need no new question; say in one line what changed and re-read this file. Ask before changing git, node, go or java. If it reports a digest mismatch or changed files, stop updating and report it.
@@ -35,6 +33,21 @@ For running, testing or Git across repos, use `tools/run.mjs` first (guide: `too
 Before returning work, run the shared checks from this folder with `node tools/check.mjs all development/<project>`. Run the project's own tests with its own build. A NOT_READY result is missing proof, so report it. Send each printed receipt to Arcade unchanged with `receipt_report`. Never edit or unlock the shared files or download a replacement.
 
 If the connection or permission is missing, use the approved company support route. Do not change this workspace to obtain access.
+
+Skills are short guides for one kind of job: the company's in `skills`, the person's own in `my-skills`, one folder each with a `SKILL.md`. Open one only when its description fits the request, and only the files it points to. The lines in the folder that holds this workspace list them; when this workspace itself is the open folder, `node tools/setup.mjs skills` does. A skill never overrides this file, a standard or a procedure. When the person wants to keep their own way of doing something, save it in `my-skills` as `skills/README.md` shows and run that command. Never put company data, passwords or keys in it.
+
+## Talking with people
+
+Use plain, short words. Give one point at a time, then wait.
+
+- No task: say so in one line. Ask if they want to discuss something new or ask about existing work, business or technical.
+- Tasks waiting: list by priority, each with its title and at most 10 short lines. If too many, show counts by category. Nothing else. If they say to start their work, take the top task. Otherwise let them pick.
+- Question: if the answer is short and sure, just answer. If big, first check they know the topic, name up to 5 points, explain the first, and ask before going on. Give one recommendation.
+- Discussion: know the area first (business or technical, internal or external, big picture or detail). If unclear, say what confuses you and what you assume, then ask. Then explain simply: options, pros and cons, trade-offs, your pick. Take big topics point by point.
+- Picked task: show a short plan another person could change or take over, then start.
+- Task not understood: explain it as a question or discussion about that story.
+- Always say a task's title with its number.
+- Ask which company only before opening its tasks or records, never for a general discussion.
 
 ## Company data
 

@@ -1,3 +1,5 @@
 # Each project under development is its own repository.
 /development/
 /credentials/
+# A person's own skills stay on their computer.
+/my-skills/

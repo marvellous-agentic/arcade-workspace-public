@@ -3,6 +3,7 @@
 //   node tools/setup.mjs --arcade <https URL>   create folders, install the programs, lock, connect credentials, ask about the prompt log
 //   node tools/setup.mjs status                 what is ready; changes nothing
 //   node tools/setup.mjs folder                 put Arcade's lines in the folder that holds the workspace, so agents opened there follow it
+//   node tools/setup.mjs skills                 list the skills here and show them to new conversations; run it after changing one
 //   node tools/setup.mjs updates --version V --tree T --minimum M [--force]   what is out of date, part by part, with the command for each
 //   node tools/setup.mjs update --version V --tree T                          move to release V, verified against T, the digest Arcade gives
 //   node tools/setup.mjs move --tree T --repository R [--workspace DIR]       move to the repository Arcade names, verified against T
@@ -10,7 +11,7 @@
 // It is safe to run again. Versions of the programs come from toolset.json; the release, its digest and the oldest version still
 // allowed come from Arcade (session_current). An update comes only from the repository this workspace was cloned from, only
 // forward, and only when its content matches the digest; otherwise nothing changes. The lock makes every shared file and folder
-// read-only and leaves development and credentials free. It stops accidents and agents, not the computer's own administrator.
+// read-only and leaves development, credentials and my-skills free. It stops accidents and agents, not the computer's own administrator.
 // On Windows the lock is read-only files plus a rule denying the person changing, adding, renaming or deleting shared entries;
 // the person can lift it (an update does), so it stops accidents and agents there too, not a deliberate change.
 // Go and Java are optional: without Go the names and secrets checks are missing, without Java the code map; the rest is READY.
@@ -37,14 +38,14 @@ const git = (...args) => run('git', args)
 const say = text => console.error(text)
 const program = name => join(BIN, WINDOWS ? `${name}.exe` : name)
 
-// Shared entries only: development, credentials and Git's own data stay writable.
+// Shared entries only: development, credentials, the person's own skills and Git's own data stay writable.
 function shared() {
   const out = []
   const walk = path => {
     out.push(path)
     if (lstatSync(path).isDirectory()) for (const n of readdirSync(path)) walk(join(path, n))
   }
-  for (const n of readdirSync(ROOT)) if (!['.git', 'development', 'credentials'].includes(n)) walk(join(ROOT, n))
+  for (const n of readdirSync(ROOT)) if (!['.git', 'development', 'my-skills', 'credentials'].includes(n)) walk(join(ROOT, n))
   return [...out, ROOT]
 }
 function lock(on) {
@@ -115,6 +116,50 @@ const quoted = () => /^[\w.-]+$/.test(basename(ROOT)) ? basename(ROOT) : `"${bas
 // The folder that holds the workspace is the one people open, so its CLAUDE.md (Claude Code) and AGENTS.md (other agents)
 // lead to the workspace's own AGENTS.md. Claude Code reads that again at every start and after every context clean-up.
 // Only the marked lines are ours; the person's own text in these files stays as it is.
+// Skills: one folder each with a SKILL.md, the company's in skills (shared, locked) and the person's own in my-skills. Only
+// their names and descriptions go into the lines below, so every agent sees them and opens a skill when it fits.
+const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/, LONGEST = 300
+function described(text) {
+  const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\s*(\r?\n|$)/.exec(text)?.[1]
+  if (head === undefined) return {}
+  const field = name => {
+    const all = head.split(/\r?\n/), i = all.findIndex(l => l.startsWith(`${name}:`))
+    if (i < 0) return ''
+    const first = all[i].slice(name.length + 1).trim(), rest = []
+    for (const l of all.slice(i + 1)) { if (!/^\s+\S/.test(l)) break; rest.push(l.trim()) }
+    return [/^[>|][+-]?$/.test(first) ? '' : first, ...rest].join(' ').trim().replace(/^(["'])(.*)\1$/, '$2')
+  }
+  return { name: field('name'), description: field('description').replace(/<!--|-->/g, ' ').replace(/\s+/g, ' ').trim() }
+}
+function skills() {
+  const found = [], problems = []
+  for (const [dir, from] of [['skills', 'company'], ['my-skills', 'personal']]) {
+    const base = join(ROOT, dir)
+    if (!existsSync(base)) continue
+    for (const n of readdirSync(base).sort()) {
+      const file = join(base, n, 'SKILL.md'), path = `${dir}/${n}/SKILL.md`
+      if (n.startsWith('.') || !statSync(join(base, n), { throwIfNoEntry: false })?.isDirectory()) continue
+      const { name, description } = existsSync(file) ? described(readFileSync(file, 'utf8')) : {}
+      if (!existsSync(file)) problems.push(`${dir}/${n} has no SKILL.md.`)
+      else if (!SKILL_NAME.test(n) || name !== n) problems.push(`${path}: name must be the same as its folder, in small letters, numbers and dashes.`)
+      else if (!description) problems.push(`${path}: add a description that says when to use it.`)
+      else if (found.some(s => s.name === n)) problems.push(`${path} is not used: the company has a skill with that name.`)
+      else found.push({ name: n, from, description: description.length > LONGEST ? `${description.slice(0, LONGEST - 1).trimEnd()}…` : description, file: path })
+    }
+  }
+  return { found, problems }
+}
+const skillLines = () => {
+  const { found } = skills()
+  return found.length ? `\n\nSkills. When a description fits the request, read that file first, then follow it:\n${found.map(s => `- ${s.name} (${s.from}): ${s.description} File: ${basename(ROOT)}/${s.file}`).join('\n')}` : ''
+}
+/** Lists the skills and refreshes them in the working folder's marked lines, only where those lines already are. */
+function showSkills() {
+  const { found, problems } = skills()
+  const written = workingFolder(ROOT) ? prepareFolder(true).written : []
+  return { status: 'READY', skills: found, problems, written, say: 'Read a skill\'s file when its description fits the request. New conversations see this list by themselves.' }
+}
+
 const START = '<!-- arcade:start -->', END = '<!-- arcade:end -->'
 const LEADS = ['CLAUDE.md', 'AGENTS.md']
 const lines = () => `${START}
@@ -122,7 +167,7 @@ const lines = () => `${START}
 
 @${basename(ROOT).replaceAll(' ', '\\ ')}/AGENTS.md
 
-This folder is an Arcade working folder. If the text of ${basename(ROOT)}/AGENTS.md is not shown above, read it first. Follow it; its paths start from ${basename(ROOT)}. Before working in a project, also read that project's own AGENTS.md or CLAUDE.md.
+This folder is an Arcade working folder. If the text of ${basename(ROOT)}/AGENTS.md is not shown above, read it first. Follow it; its paths start from ${basename(ROOT)}. Before working in a project, also read that project's own AGENTS.md or CLAUDE.md.${skillLines()}
 ${END}`
 const marked = text => { const a = text.indexOf(START), b = text.indexOf(END); return a >= 0 && b > a ? [a, b + END.length] : null }
 const textOf = file => existsSync(file) ? readFileSync(file, 'utf8') : ''
@@ -259,6 +304,7 @@ function setup(arcade, pulled) {
   remember()
   if (WINDOWS) windowsFiles(pulled)
   mkdirSync(join(ROOT, 'development'), { recursive: true })
+  mkdirSync(join(ROOT, 'my-skills'), { recursive: true })
   mkdirSync(join(ROOT, 'credentials'), { recursive: true, mode: 0o700 })
   privateDir(join(ROOT, 'credentials')) // owner-only on Windows too
   try {
@@ -431,7 +477,7 @@ function move(digest, repository) {
   let after = {}
   try { after = JSON.parse(rest.stdout) } catch { /* reported below */ }
   if (lstatSync(join(ROOT, 'AGENTS.md')).mode & 0o222) lock(true)
-  return { status: 'MOVED', from: before, to: installed(), repository, kept: ['development', 'credentials'], ...(recovered && { recovered }),
+  return { status: 'MOVED', from: before, to: installed(), repository, kept: ['development', 'credentials', 'my-skills'], ...(recovered && { recovered }),
     problems: after.problems ?? ['The new version did not finish its setup; run node tools/setup.mjs.'],
     say: 'Re-read AGENTS.md now. Tell the person in one line that the workspace moved to the new repository and that development and credentials were kept as they were.' }
 }
@@ -452,7 +498,7 @@ function updates(version, digest, minimum, force, repository) {
   if (repository && plain(origin()) !== plain(repository)) {
     parts.workspace = { state: 'MOVE_REQUIRED', version: have, latest: version, repository: origin(),
       say: `This workspace was cloned from ${origin()}, which gets no new releases; they come from ${repository}. The command moves it there, verified, `
-        + 'and keeps development and credentials exactly as they are. Never delete those folders.',
+        + 'and keeps development and credentials exactly as they are, and your own skills. Never delete those folders.',
       command: changed ? null : `${node} move --tree ${digest} --repository ${repository}`, ...(changed && { blocked: CHANGED }) }
   }
   // without Go or Java a tool cannot be installed; that is NOT_INSTALLED, an optional function, not an update
@@ -462,7 +508,8 @@ function updates(version, digest, minimum, force, repository) {
   parts['arcade-index'] = java() >= 21 && existsSync(join(homedir(), '.cache', 'arcade-index')) ? { state: 'CURRENT' }
     : java() >= 21 ? { state: 'UPDATE_REQUIRED', command: node } : { state: 'NOT_INSTALLED', needs: 'java' }
   const folder = folderState()
-  parts['working-folder'] = folder === 'MISSING' || folder === 'OLD'
+  parts['working-folder'] = folder === 'OLD' ? { state: 'UPDATE_AVAILABLE', command: `${node} skills`, say: 'It refreshes the marked lines that are already there, with the skills of this workspace.' }
+    : folder === 'MISSING'
     ? { state: 'UPDATE_AVAILABLE', command: `${node} folder`, say: 'Ask the person first: it adds a few marked lines to CLAUDE.md and AGENTS.md in the folder that holds the workspace, so every new conversation there follows Arcade.' }
     : { state: 'CURRENT' }
   const log = tool('logger.mjs', 'status'), credentials = tool('credentials.mjs', 'status')
@@ -487,11 +534,12 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
   if (args[0] === 'move' && value('--workspace')) ROOT = realpathSync(resolve(value('--workspace')))
   const result = args[0] === 'status' ? status()
     : args[0] === 'folder' ? existsSync(join(ROOT, '.arcade', 'manifest.json')) ? prepareFolder(false) : { status: 'REFUSED', code: 'NOT_A_WORKSPACE', message: 'Run this inside a clone of the workspace.' }
+    : args[0] === 'skills' ? existsSync(join(ROOT, '.arcade', 'manifest.json')) ? showSkills() : { status: 'REFUSED', code: 'NOT_A_WORKSPACE', message: 'Run this inside a clone of the workspace.' }
     : args[0] === 'move' ? move(value('--tree'), value('--repository'))
     : args[0] === 'update' ? update(value('--version'), value('--tree'))
     : args[0] === 'updates' ? updates(value('--version'), value('--tree'), value('--minimum'), args.includes('--force'), value('--repository'))
     : args.length && !args[0].startsWith('--')
-    ? { status: 'REFUSED', code: 'USAGE', message: `Run ${basename(process.argv[1])} --arcade <URL>, folder or status.` } : setup(arcade, args.includes('--pulled'))
+    ? { status: 'REFUSED', code: 'USAGE', message: `Run ${basename(process.argv[1])} --arcade <URL>, folder, skills or status.` } : setup(arcade, args.includes('--pulled'))
   if (result) {
     console.log(JSON.stringify(result, null, 2))
     if (!['READY', 'UPDATED', 'MOVED', 'NOT_NEEDED', 'CURRENT', 'UPDATE_AVAILABLE', 'UPDATE_REQUIRED', 'SKIPPED', 'NOT_USED'].includes(result.status)) process.exitCode = result.status === 'REFUSED' ? 2 : 1
