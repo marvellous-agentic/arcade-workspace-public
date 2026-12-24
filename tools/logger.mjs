@@ -15,7 +15,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { address, call, helped, lock, outside, privateDir, read, real, Refusal, refuse, renewed, signIn, workingFolder, write } from './signin.mjs'
+import { address, call, helped, lock, outside, privateDir, read, real, Refusal, refuse, renewed, signIn, upIn, workingFolder, write } from './signin.mjs'
 
 const TOOL = fileURLToPath(import.meta.url)
 const DAY = 86_400_000, KEEP_DAYS = 30, MAX_PROMPT = 20_000, BATCH = 20
@@ -244,17 +244,32 @@ function settings(on) {
 }
 const hooked = () => EVENTS.every(e => (read(settingsFile())?.hooks?.[e] ?? []).some(g => (g.hooks ?? []).some(h => ours(h) && existsSync(h.args[0]))))
 
+// In the person's folder: its development, and the folder itself when the agent is opened there; their other folders are not recorded.
+const HOME = dirname(dirname(TOOL))
+const place = () => upIn(HOME) ? join(HOME, 'development') : HOME
+/** After the workspace moved up into the person's folder: the same coverage and permission, at the new place. */
+function moved(from) {
+  const account = read(accountFile())
+  if (!account || !upIn(HOME)) return { status: account ? 'NOT_NEEDED' : 'OFF' }
+  const was = join(real(dirname(resolve(from ?? HOME))), basename(from ?? HOME)) // the old folder itself may be gone
+  const folders = account.folders.filter(f => f !== was)
+  if (folders.length === account.folders.length) return { status: 'NOT_NEEDED' } // it records another workspace
+  write(accountFile(), { ...account, folders: [...new Set([real(place()), ...folders])], beside: workingFolder(HOME) })
+  if (EVENTS.some(e => (read(settingsFile())?.hooks?.[e] ?? []).some(g => (g.hooks ?? []).some(ours)))) settings(true)
+  return { status: 'MOVED' }
+}
+
 async function install(arcade, extra) {
   address(arcade)
-  const folders = [dirname(dirname(TOOL)), ...extra].map(f => existsSync(f) ? realpathSync(f) : refuse('NO_FOLDER', `${f} does not exist.`))
-  const beside = workingFolder(dirname(dirname(TOOL)))
-  if (beside) console.error(`Also recorded: prompts typed in an agent opened in ${beside}, the folder that holds the workspace.`)
+  const folders = [place(), ...extra].map(f => existsSync(f) ? realpathSync(f) : refuse('NO_FOLDER', `${f} does not exist.`))
+  const beside = workingFolder(HOME)
+  if (beside) console.error(`Also recorded: prompts typed in an agent opened in ${beside}.`)
   home()
   const account = await signIn({ arcade, scope: 'prompt.write', name: 'Arcade prompt log', stays: 'The prompt log stays off.' })
   write(accountFile(), { ...account, folders: [...new Set(folders)], beside, since: new Date().toISOString() })
   settings(true)
   rmSync(noteFile(), { force: true })
-  return { status: 'INSTALLED', folders, beside, say: 'Restart open agent sessions. Only prompts typed in these folders are recorded, and in the folder that holds the workspace when the agent is opened there. Run off to stop.' }
+  return { status: 'INSTALLED', folders, beside, say: 'New conversations are recorded; one that is already open may start only after a restart. Only prompts typed in these folders are recorded, and in the folder named beside when the agent is opened there. Run off to stop.' }
 }
 function status() {
   const account = read(accountFile())
@@ -283,7 +298,7 @@ async function main([command, ...rest]) {
     if (!flags[name] || rest[i + 1] === undefined) refuse('INVALID_ARGUMENT', `Unknown or empty argument ${rest[i]}.`)
     flags[name].push(rest[i + 1])
   }
-  const run = { install: () => install(flags.arcade.at(-1), flags.folder), status, send, off }[command]
+  const run = { install: () => install(flags.arcade.at(-1), flags.folder), moved: () => moved(flags.folder[0]), status, send, off }[command]
   console.log(JSON.stringify(await (run ?? (() => refuse('USAGE', 'Commands: install, status, send, off.')))(), null, 2))
 }
 if (process.argv[1] && real(process.argv[1]) === real(TOOL) && !helped(TOOL)) {

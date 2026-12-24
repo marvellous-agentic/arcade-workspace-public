@@ -20,11 +20,14 @@ export function helped(tool) {
   return true
 }
 export const read = file => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null } }
+/** Whether the workspace's files sit directly in the person's folder, with Git's data in .arcade/git. */
+export const upIn = folder => existsSync(join(folder, '.arcade', 'git', 'HEAD'))
 /**
- * The folder the person opened for this work: the one that holds the workspace. Null when that is a folder for
+ * The folder the person opened for this work: the workspace itself when its files sit there, else the one that holds it. Null when that is a folder for
  * everything, such as the home folder, Desktop or Documents, where Arcade's instructions and prompt log do not belong.
  */
 export function workingFolder(workspace) {
+  if (upIn(workspace)) return real(workspace)
   const folder = dirname(real(workspace)), home = real(homedir())
   const everything = dirname(folder) === folder || home === folder || home.startsWith(folder.endsWith(sep) ? folder : folder + sep)
     || /^(desktop|documents|downloads|public|onedrive.*|dropbox|google ?drive|my drive|icloud drive|com~apple~clouddocs)$/i.test(basename(folder))
