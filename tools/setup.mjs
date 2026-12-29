@@ -393,6 +393,7 @@ function status() {
     'working-folder': folderState(),
     credentials: tool('credentials.mjs', 'status').status ?? 'NOT_CONNECTED',
     'prompt-log': recording,
+    conversations: tool('continuity.mjs', 'apps').status ?? 'NOT_CONNECTED',
   }
   const where = process.env.ARCADE_SETUP_TEST_MACHINE === '1' ? {} : place(ROOT)
   const folder = ['MOUNTED_FOLDER', 'NETWORK_FOLDER'].includes(where.code) ? { place: where.code, message: where.message } : {}
@@ -512,6 +513,8 @@ function setup(arcade, pulled, own) {
     const r = run('java', ['-jar', 'tools/arcade-index.jar', 'setup']) // relative: Java on Windows misreads other letters in its command line
     if (!r.ok) problems.push(`The code map is not ready: ${r.out.split('\n').at(-1)}`)
   }
+  const seen = tool('continuity.mjs', 'connect', '--keep')
+  if (!['CONNECTED', 'NOT_CONNECTED', 'OFF'].includes(seen.status)) problems.push(`Arcade cannot see when a conversation is shortened: ${seen.message ?? 'the program did not start.'} Required reading then counts for one update at a time.`)
   if (arcade) {
     if (tool('credentials.mjs', 'sync').status !== 'CONNECTED') {
       say('5/6 Team credentials: answer the question in your browser')
@@ -734,6 +737,8 @@ function updates(version, digest, minimum, force, repository) {
   const signIn = `${command} --arcade <Arcade address>`
   parts.permissions = log.problem === 'SIGN_IN_AGAIN' || credentials.status === 'SIGN_IN_AGAIN'
     ? { state: 'UPDATE_REQUIRED', say: 'Sign in again: the person answers in the browser.', command: signIn } : { state: 'CURRENT' }
+  const seen = tool('continuity.mjs', 'apps')
+  parts.conversations = seen.status === 'NOT_CONNECTED' && seen.apps?.['claude-code'].found ? { state: 'UPDATE_AVAILABLE', command: 'node tools/continuity.mjs connect' } : { state: 'CURRENT' }
   const machine = []
   const need = (program, ok, found, wantedText, how) => { if (!ok) machine.push({ program, found, needed: wantedText, command: how, say: 'Ask the person before changing it.' }) }
   need('node', Number(process.versions.node.split('.')[0]) >= 24, process.versions.node, '24 or later', installing('node'))

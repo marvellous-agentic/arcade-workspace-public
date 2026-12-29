@@ -15,7 +15,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { address, call, helped, lock, outside, privateDir, read, real, Refusal, refuse, renewed, signIn, upIn, workingFolder, write } from './signin.mjs'
+import { address, appHooks, call, helped, lock, outside, privateDir, read, real, Refusal, refuse, renewed, signIn, upIn, workingFolder, write } from './signin.mjs'
 
 const TOOL = fileURLToPath(import.meta.url)
 const DAY = 86_400_000, KEEP_DAYS = 30, MAX_PROMPT = 20_000, BATCH = 20
@@ -226,22 +226,7 @@ async function settle(session) {
 
 const settingsFile = () => join(resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')), 'settings.json')
 const ours = h => Array.isArray(h.args) && h.args.length === 2 && h.args[1] === 'hook' && /[\\/]logger\.mjs$/.test(h.args[0])
-function settings(on) {
-  let file = settingsFile()
-  if (existsSync(file)) file = realpathSync(file)
-  else if (!on) return
-  const all = existsSync(file) ? read(file) : {}
-  if (!all || typeof all !== 'object' || Array.isArray(all)) refuse('SETTINGS_UNREADABLE', `${file} is not valid JSON; nothing was changed.`)
-  const hooks = { ...(all.hooks ?? {}) }
-  for (const event of EVENTS) {
-    const rest = (hooks[event] ?? []).map(g => ({ ...g, hooks: (g.hooks ?? []).filter(h => !ours(h)) })).filter(g => g.hooks.length)
-    if (on) rest.push({ hooks: [{ type: 'command', command: process.execPath, args: [TOOL, 'hook'], timeout: 10 }] })
-    if (rest.length) hooks[event] = rest
-    else delete hooks[event]
-  }
-  const { hooks: _, ...others } = all
-  write(file, Object.keys(hooks).length ? { ...others, hooks } : others)
-}
+const settings = on => appHooks(settingsFile(), EVENTS, ours, on && (() => ({ hooks: [{ type: 'command', command: process.execPath, args: [TOOL, 'hook'], timeout: 10 }] })))
 const hooked = () => EVENTS.every(e => (read(settingsFile())?.hooks?.[e] ?? []).some(g => (g.hooks ?? []).some(h => ours(h) && existsSync(h.args[0]))))
 
 // In the person's folder: its development, and the folder itself when the agent is opened there; their other folders are not recorded.

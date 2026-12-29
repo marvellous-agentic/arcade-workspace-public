@@ -92,6 +92,27 @@ export function startable(command, args) {
   return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${[found, ...args].map(quote).join(' ')}"`], options: { windowsVerbatimArguments: true } }
 }
 export const write = (file, value) => put(file, JSON.stringify(value, null, 2) + '\n')
+/**
+ * Puts this workspace's hooks for some events in an app's settings file ({hooks: {Event: [{matcher?, hooks: [...]}]}}, as Claude Code
+ * and Codex read it), or takes them out. `ours` tells them from the person's own, which stay as they are.
+ */
+export function appHooks(path, events, ours, entries) {
+  let file = path
+  if (existsSync(file)) file = realpathSync(file)
+  else if (!entries) return
+  const all = existsSync(file) ? read(file) : {}
+  if (!all || typeof all !== 'object' || Array.isArray(all)) refuse('SETTINGS_UNREADABLE', `${file} is not valid JSON; nothing was changed.`)
+  const hooks = { ...(all.hooks ?? {}) }
+  for (const event of events) {
+    const rest = (hooks[event] ?? []).map(g => ({ ...g, hooks: (g.hooks ?? []).filter(h => !ours(h)) })).filter(g => g.hooks.length)
+    if (entries) rest.push(entries(event))
+    if (rest.length) hooks[event] = rest
+    else delete hooks[event]
+  }
+  const { hooks: _, ...others } = all
+  const next = Object.keys(hooks).length ? { ...others, hooks } : others
+  if (JSON.stringify(next) !== JSON.stringify(all)) write(file, next)
+}
 // Private state never lives where Git could pick it up.
 export function outside(dir) {
   for (let at = dir; ; at = dirname(at)) {
