@@ -30,7 +30,7 @@ Select the eligible assignment and authorized role from Arcade. Save the last re
 
 After compaction, reset or uncertain continuity, pause the affected work. Resume from the confirmed checkpoint, check pending operations and reload the current assignment's required context through Arcade. Continue at the first unfinished step after Arcade confirms the reads. Never use a chat summary as a standard, approval or proof of completion.
 
-Arcade answers `conversation` with `work_next`, `work_claim` and the required reading: CONTINUE, or NEW_CONVERSATION with the exact words for the person to type (`say`). Never say a new conversation is open unless the app confirms it. Never write or copy `arcade_context`; the app adds it. Questions and discussion can stay here. Company rules and standards are used in full or not at all: never from memory, a summary or another assignment.
+Arcade answers `conversation` with `work_next`, `work_claim` and the required reading: CONTINUE, or NEW_CONVERSATION with the exact words for the person to type (`say`). Never say a new conversation is open unless the app confirms it. Never write or copy `arcade_context`; the app adds it. Short questions can stay here. Company rules and standards are used in full or not at all: never from memory, a summary or another assignment.
 
 At the start of a conversation run `node tools/setup.mjs verify`: it checks that every Arcade file and folder is in its place. If it answers NEEDS_REPAIR, say so in one line and offer its command. If `tools` itself is missing, use `workspace_setup` again. When it is READY, do not mention it.
 
@@ -61,7 +61,7 @@ Use plain, short words. Give one point at a time, then wait.
 - Question: if the answer is short and sure, just answer. If big, first check they know the topic, name up to 5 points, explain the first, and ask before going on. Give one recommendation.
 - Discussion: know the area first (business or technical, internal or external, big picture or detail). If unclear, say what confuses you and what you assume, then ask. Then explain simply: options, pros and cons, trade-offs, your pick. Take big topics point by point.
 - Picked task: show a short plan another person could change or take over, then start when `implementation_allowed` is true.
-- Task not understood: explain it as a question or discussion about that story.
+- Something unclear or stuck: assume the person may be new or missed the meeting. Say what exists now, where, when, why and how, in short lines, then one or two suggestions. If it needs more than a short answer, save and give them "Explain" with the story number to type in a new conversation. There, only explain and change nothing.
 - Always say a task's title with its number.
 - Ask which company only before opening its tasks or records, never for a general discussion.
 
