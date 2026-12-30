@@ -7,7 +7,7 @@
 // tools and changes nothing else. The mark holds opaque references, a counter and times: no prompt, answer, file or path. Its key
 // stays on this computer.
 //
-//   node tools/continuity.mjs connect [--app claude-code|codex|cursor]   put its hooks in Claude Code; the other apps only when named
+//   node tools/continuity.mjs connect [--app claude-code|codex|cursor]   put its hooks in Claude Code and Cursor; Codex only when named
 //   node tools/continuity.mjs disconnect                                 take them out again; reading then counts for one update at a time
 //   node tools/continuity.mjs apps                                       which apps are connected and what each one can show
 //
@@ -227,8 +227,8 @@ const APPS = {
     shows: 'new, resumed, cleared and shortened conversations, helpers it starts, and in newer versions how full it is' },
   codex: { dir: () => resolve(process.env.CODEX_HOME || join(homedir(), '.codex')), file: 'hooks.json', events: ['SessionStart', 'PreCompact', 'PostCompact', 'PreToolUse'],
     shows: 'new, resumed, cleared and shortened conversations. Added only when named: Codex takes the mark only when Arcade\'s tools no longer ask there first, and the person allows the hooks once under /hooks' },
-  cursor: { dir: () => join(homedir(), '.cursor'), file: 'hooks.json', events: ['preCompact', 'preToolUse'],
-    shows: 'separate conversations and that one is about to be shortened; not tried on a real Cursor yet, so it is added only when named' },
+  cursor: { dir: () => resolve(process.env.ARCADE_CURSOR_HOME || join(homedir(), '.cursor')), file: 'hooks.json', events: ['preCompact', 'preToolUse'],
+    shows: 'separate conversations and that one is about to be shortened, on this computer only: not its cloud agents' },
 }
 // the names Arcade's tools have there: Claude Code and Codex name the connection too, Cursor only the tool
 const TOOLS = ['session_current', 'workspace_setup', 'work_next', 'work_claim', 'context_retrieve', 'checkpoint_resume', 'checkpoint_save', 'finding_report', 'receipt_report', 'credit_check',
@@ -365,7 +365,7 @@ function connect(app, keep) {
   if (app && !APPS[app]) refuse('UNKNOWN_APP', `Use ${Object.keys(APPS).join(', ')}.`)
   if (keep && existsSync(OFF())) return { status: 'OFF', say: 'The person switched it off; it stays off.' }
   own()
-  const found = app ? [app] : Object.keys(APPS).filter(a => a === 'claude-code' ? existsSync(APPS[a].dir()) : present(a)) // an app named before stays, also after a move
+  const found = app ? [app] : Object.keys(APPS).filter(a => a === 'codex' ? present(a) : existsSync(APPS[a].dir())) // Codex only when named; named before, it stays, also after a move
   const added = found.filter(a => !connected(a))
   found.forEach(a => hooks(a, true))
   rmSync(OFF(), { force: true })

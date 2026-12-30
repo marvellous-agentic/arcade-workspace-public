@@ -738,7 +738,7 @@ function updates(version, digest, minimum, force, repository) {
   parts.permissions = log.problem === 'SIGN_IN_AGAIN' || credentials.status === 'SIGN_IN_AGAIN'
     ? { state: 'UPDATE_REQUIRED', say: 'Sign in again: the person answers in the browser.', command: signIn } : { state: 'CURRENT' }
   const seen = tool('continuity.mjs', 'apps')
-  parts.conversations = seen.status === 'NOT_CONNECTED' && seen.apps?.['claude-code'].found ? { state: 'UPDATE_AVAILABLE', command: 'node tools/continuity.mjs connect' } : { state: 'CURRENT' }
+  parts.conversations = seen.status !== 'OFF' && ['claude-code', 'cursor'].some(a => seen.apps?.[a].found && !seen.apps[a].connected) ? { state: 'UPDATE_AVAILABLE', command: 'node tools/continuity.mjs connect' } : { state: 'CURRENT' }
   const machine = []
   const need = (program, ok, found, wantedText, how) => { if (!ok) machine.push({ program, found, needed: wantedText, command: how, say: 'Ask the person before changing it.' }) }
   need('node', Number(process.versions.node.split('.')[0]) >= 24, process.versions.node, '24 or later', installing('node'))
