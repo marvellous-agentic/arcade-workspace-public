@@ -7,7 +7,7 @@
 // tools and changes nothing else. The mark holds opaque references, a counter and times: no prompt, answer, file or path. Its key
 // stays on this computer.
 //
-//   node tools/continuity.mjs connect [--app claude-code|codex|cursor]   put its hooks in Claude Code and Cursor; Codex only when named
+//   node tools/continuity.mjs connect [--app claude-code|codex|cursor]   put its hooks in the apps found here: Claude Code, Codex and Cursor
 //   node tools/continuity.mjs disconnect                                 take them out again; reading then counts for one update at a time
 //   node tools/continuity.mjs apps                                       which apps are connected and what each one can show
 //
@@ -226,7 +226,7 @@ const APPS = {
   'claude-code': { dir: () => resolve(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')), file: 'settings.json', events: ['SessionStart', 'PreCompact', 'PostCompact', 'PreToolUse'],
     shows: 'new, resumed, cleared and shortened conversations, helpers it starts, and in newer versions how full it is' },
   codex: { dir: () => resolve(process.env.CODEX_HOME || join(homedir(), '.codex')), file: 'hooks.json', events: ['SessionStart', 'PreCompact', 'PostCompact', 'PreToolUse'],
-    shows: 'new, resumed, cleared and shortened conversations. Added only when named: Codex takes the mark only when Arcade\'s tools no longer ask there first, and the person allows the hooks once under /hooks' },
+    shows: 'new, resumed, cleared and shortened conversations, once the person has allowed the hooks in Codex: it shows them for review, or type /hooks. Its own questions before a tool runs stay as they are' },
   cursor: { dir: () => resolve(process.env.ARCADE_CURSOR_HOME || join(homedir(), '.cursor')), file: 'hooks.json', events: ['preCompact', 'preToolUse'],
     shows: 'separate conversations and that one is about to be shortened, on this computer only: not its cloud agents' },
 }
@@ -326,7 +326,7 @@ export function hook(app, input, now = Date.now()) {
     e: sha(ref, state.birth, state.count), s: state.source, t: state.since, n: now, r: state.resumed, ...(used !== undefined && { u: used }), o: named })).toString('base64url')
   const args = { ...input.tool_input, arcade_context: `${body}.${sign(null, Buffer.from(body), key).toString('base64url')}` }
   if (app === 'cursor') return { json: { permission: 'allow', updated_input: args } }
-  // Codex takes changed arguments only together with "allow"; in Claude Code the person's own permissions keep deciding
+  // Codex takes changed arguments only together with "allow" (its own questions before a tool still come, tried in 0.166 and 0.180); in Claude Code the person's own permissions keep deciding
   return { json: { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(app === 'codex' && { permissionDecision: 'allow' }), updatedInput: args } } }
 }
 function tidy(now) {
@@ -359,17 +359,16 @@ function hooks(app, on) {
 function entries(app, event) {
   return (read(join(APPS[app].dir(), APPS[app].file))?.hooks?.[event] ?? []).flatMap(g => app === 'cursor' ? [g] : g.hooks ?? []).filter(mine)
 }
-const present = app => APPS[app].events.some(e => entries(app, e).length)
 const connected = app => APPS[app].events.every(e => entries(app, e).some(h => (h.args?.[0] ?? h.command).includes(TOOL)))
 function connect(app, keep) {
   if (app && !APPS[app]) refuse('UNKNOWN_APP', `Use ${Object.keys(APPS).join(', ')}.`)
   if (keep && existsSync(OFF())) return { status: 'OFF', say: 'The person switched it off; it stays off.' }
   own()
-  const found = app ? [app] : Object.keys(APPS).filter(a => a === 'codex' ? present(a) : existsSync(APPS[a].dir())) // Codex only when named; named before, it stays, also after a move
+  const found = app ? [app] : Object.keys(APPS).filter(a => existsSync(APPS[a].dir()))
   const added = found.filter(a => !connected(a))
   found.forEach(a => hooks(a, true))
   rmSync(OFF(), { force: true })
-  return { ...apps(), added, say: added.length ? 'Arcade now sees when a conversation is shortened. It starts with the next conversation; one already open may need a restart of the app.' + (added.includes('codex') ? ' In Codex the person allows it once under /hooks.' : '') : 'Nothing to change.' }
+  return { ...apps(), added, say: added.length ? 'Arcade now sees when a conversation is shortened. It starts with the next conversation; one already open may need a restart of the app.' + (added.includes('codex') ? ' In Codex the person allows the hooks once: Codex shows them for review, or type /hooks. Until then Arcade cannot see its conversations.' : '') : 'Nothing to change.' }
 }
 function disconnect() {
   for (const a of Object.keys(APPS)) hooks(a, false)

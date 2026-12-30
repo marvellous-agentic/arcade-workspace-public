@@ -1,6 +1,6 @@
 # Company skills
 
-A skill is one folder with a `SKILL.md`: how to do one kind of job well. Everyone gets the skills in this folder with the workspace updates; the workspace owner adds and approves them. There are none yet.
+A skill is one folder with a `SKILL.md`: how to do one kind of job well. Everyone gets the skills in this folder with the workspace updates; the workspace owner adds and approves them.
 
 Your own skills go in `my-skills`, beside this folder. They stay on this computer: updates never touch them and they are never sent to Arcade. Keep company data, passwords and keys out of them.
 

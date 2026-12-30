@@ -9,17 +9,22 @@
 // Claude Code calls `hook` after each prompt and each answer. Kept: the prompt with code and credentials taken out,
 // time, project folder name, work handle, model and token counts. Never kept: the agent's answers, files or full paths.
 // Local records live in ARCADE_LOG_HOME, else ~/.arcade/logs, owner-only, for 30 days. Unknown token counts stay null.
+//
+// When the company switched the person on for some days (Agent logs in Arcade), it also sends what the agent did for each prompt of those
+// days: tools/agentlog.mjs says what is kept. Cursor and Grok Build, Codex and Claude Code call `agent` after an answer. It asks Arcade
+// first, and reads nothing while the person is not switched on. No copy stays here.
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { chatFile, turns } from './agentlog.mjs'
 import { address, appHooks, call, helped, lock, outside, privateDir, read, real, Refusal, refuse, renewed, signIn, upIn, workingFolder, write } from './signin.mjs'
 
 const TOOL = fileURLToPath(import.meta.url)
 const DAY = 86_400_000, KEEP_DAYS = 30, MAX_PROMPT = 20_000, BATCH = 20
-const EVENTS = ['UserPromptSubmit', 'Stop']
+const EVENTS = ['UserPromptSubmit', 'Stop'], WAIT = Number(process.env.ARCADE_LOG_WAIT ?? 2000) // the app writes its last lines a moment later
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // ---- what may be kept
@@ -71,8 +76,7 @@ function* records() {
 }
 export function prune(now = Date.now()) {
   for (const day of days()) if (Date.parse(day) + (KEEP_DAYS + 1) * DAY <= now) rmSync(join(home(), day), { recursive: true })
-  const sessions = join(home(), 'sessions')
-  if (existsSync(sessions)) {
+  for (const sessions of [join(home(), 'sessions'), join(home(), 'chats')]) if (existsSync(sessions)) {
     for (const n of readdirSync(sessions)) if (statSync(join(sessions, n)).mtimeMs + KEEP_DAYS * DAY < now) rmSync(join(sessions, n))
   }
 }
@@ -182,10 +186,19 @@ async function post(account, batch) {
     return r.status
   }
 }
+/** The sign-in renews itself with a key that works once, so only one process sends at a time; another waits a moment. */
+async function free() {
+  for (let i = 0; i < 40; i++) {
+    const release = lock(join(home(), 'send.lock'))
+    if (release) return release
+    await new Promise(done => setTimeout(done, 500))
+  }
+  return null
+}
 async function send() {
   const account = read(accountFile())
   if (!account) refuse('NOT_INSTALLED', 'Run install first.')
-  const release = lock(join(home(), 'send.lock'))
+  const release = await free()
   if (!release) return { status: 'ALREADY_SENDING' }
   try {
     const waiting = []
@@ -216,10 +229,90 @@ async function send() {
 }
 async function settle(session) {
   if (!/^[\w-]{1,100}$/.test(session ?? '')) return
-  await new Promise(done => setTimeout(done, 2000))
+  await new Promise(done => setTimeout(done, WAIT))
   const at = read(sessionFile(session)), record = at && read(at.file)
   if (record) count(at.file, record)
   return send()
+}
+
+// ---- what the agent did, for a person who is switched on
+
+const SENDS = 'agent.log', CHATS = 10
+const allowed = account => (account?.scope ?? '').split(' ').includes(SENDS)
+const chatNote = (app, id) => join(home(), 'chats', `${createHash('sha256').update(`${app}\n${id}`).digest('hex').slice(0, 32)}.json`)
+/** Where the agent was opened: Cursor gives the folders of its window with a slash before the drive letter on Windows */
+const opened = input => String(input.cwd || input.workspace_roots?.[0] || '').replace(/^\/(?=[A-Za-z]:)/, '')
+
+/** After an answer: hands over to a separate process, so the agent never waits. */
+function agentHook(app, input) {
+  const account = read(accountFile()), id = input.conversation_id ?? input.session_id, cwd = opened(input)
+  if (!APPS[app] || !allowed(account) || !cwd || !recorded(account, cwd) || !/^[\w-]{1,100}$/.test(id ?? '')) return
+  const job = Buffer.from(JSON.stringify({ app, id, cwd, file: input.transcript_path ?? null, at: new Date().toISOString() })).toString('base64url')
+  spawn(process.execPath, [TOOL, 'chat', job], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+}
+async function ask(account, path, options = {}) {
+  for (const renew of [false, true]) {
+    const r = await call(`${account.arcade}/v1/engineering/agent-logs${path}`, { ...options, headers: { 'content-type': 'application/json', authorization: `Bearer ${await access(account, renew)}` } })
+    if (r.status !== 401 || renew) return r
+  }
+}
+async function chat(job) {
+  const { app, id, cwd, file, at } = JSON.parse(Buffer.from(job, 'base64url').toString('utf8'))
+  await new Promise(done => setTimeout(done, WAIT))
+  const account = read(accountFile())
+  if (!allowed(account) || !recorded(account, cwd)) return { status: 'OFF' }
+  const release = await free()
+  if (!release) return { status: 'ALREADY_SENDING' }
+  try {
+    const r = await ask(account, '/setting')
+    if (r.status === 401 || r.status === 403) refuse('SIGN_IN_AGAIN', 'The sign-in ended; run install again.')
+    const on = r.ok ? await r.json() : null
+    if (!on?.recorded) return { status: 'NOT_RECORDED' }
+    const from = Math.max(Date.parse(on.from), Date.parse(account.since)) - 60_000, until = Date.parse(on.until) // the apps write whole minutes
+    const at_ = chatFile(app, id, file)
+    if (!at_) return { status: 'NO_CHAT_FILE' }
+    const note = chatNote(app, id), known = read(note) ?? {}, mark = x => createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0, 16)
+    const waiting = turns({ app, conversation: id, file: at_, project: project(account, cwd).slice(0, 100), clean, last: at })
+      .map(x => known[x.id]?.at ? { ...x, prompted_at: known[x.id].at } : x) // a prompt keeps the time it was first sent with
+      .filter(x => Date.parse(x.prompted_at) >= from && Date.parse(x.prompted_at) <= until && known[x.id]?.sent !== mark(x))
+      .map(x => Date.parse(x.prompted_at) < Date.parse(on.from) ? { ...x, prompted_at: on.from } : x)
+    let sent = 0
+    for (let i = 0; i < waiting.length; i += CHATS) {
+      for (let groups = [waiting.slice(i, i + CHATS)]; groups.length;) {
+        const group = groups.shift(), a = await ask(account, '', { method: 'POST', body: JSON.stringify({ records: group }) })
+        if (!a.ok && a.status < 500 && group.length > 1) { groups = group.map(x => [x]); continue } // one bad record must not hold the rest
+        if (!a.ok && ![400, 422].includes(a.status)) return { status: 'NOT_SENT', sent }
+        for (const x of group) known[x.id] = { at: x.prompted_at, sent: mark(x) }
+        write(note, known)
+        if (a.ok) sent += group.length
+      }
+    }
+    return { status: 'SENT', sent }
+  } finally { release() }
+}
+
+// The end of an answer in each app; Claude Code and Codex keep their entries in the same form.
+const APPS = {
+  'claude-code': { dir: () => dirname(settingsFile()), file: 'settings.json', event: 'Stop' },
+  codex: { dir: () => resolve(process.env.CODEX_HOME || join(homedir(), '.codex')), file: 'hooks.json', event: 'Stop' },
+  cursor: { dir: () => resolve(process.env.ARCADE_CURSOR_HOME || join(homedir(), '.cursor')), file: 'hooks.json', event: 'stop' },
+}
+const chatOurs = h => Array.isArray(h.args) ? h.args[1] === 'agent' && /[\\/]logger\.mjs$/.test(h.args[0] ?? '') : /[\\/]logger\.mjs" agent /.test(h.command ?? '')
+const chatLine = app => `${process.platform === 'win32' ? 'node' : `"${process.execPath}"`} "${TOOL}" agent ${app}`
+function chatHooks(on) {
+  for (const [app, { dir, file, event }] of Object.entries(APPS)) {
+    const path = join(dir(), file)
+    if (on ? !existsSync(dir()) : !existsSync(path)) continue
+    if (app !== 'cursor') { appHooks(path, [event], chatOurs, on && (() => ({ hooks: [app === 'codex' ? { type: 'command', command: chatLine(app), timeout: 10 } : { type: 'command', command: process.execPath, args: [TOOL, 'agent', app], timeout: 10 }] }))); continue }
+    const all = existsSync(path) ? read(path) : { version: 1 }
+    if (!all || typeof all !== 'object') refuse('SETTINGS_UNREADABLE', `${path} is not valid JSON; nothing was changed.`)
+    const hooks = { ...(all.hooks ?? {}) }, rest = (hooks[event] ?? []).filter(h => !chatOurs(h))
+    if (on) rest.push({ command: chatLine(app) })
+    if (rest.length) hooks[event] = rest
+    else delete hooks[event]
+    const next = { ...all, hooks }
+    if (JSON.stringify(next) !== JSON.stringify(all)) write(path, next)
+  }
 }
 
 // ---- install, status, off
@@ -241,6 +334,7 @@ function moved(from) {
   if (folders.length === account.folders.length) return { status: 'NOT_NEEDED' } // it records another workspace
   write(accountFile(), { ...account, folders: [...new Set([real(place()), ...folders])], beside: workingFolder(HOME) })
   if (EVENTS.some(e => (read(settingsFile())?.hooks?.[e] ?? []).some(g => (g.hooks ?? []).some(ours)))) settings(true)
+  if (allowed(account)) chatHooks(true)
   return { status: 'MOVED' }
 }
 
@@ -250,21 +344,23 @@ async function install(arcade, extra) {
   const beside = workingFolder(HOME)
   if (beside) console.error(`Also recorded: prompts typed in an agent opened in ${beside}.`)
   home()
-  const account = await signIn({ arcade, scope: 'prompt.write', name: 'Arcade prompt log', stays: 'The prompt log stays off.' })
-  write(accountFile(), { ...account, folders: [...new Set(folders)], beside, since: new Date().toISOString() })
+  const account = await signIn({ arcade, scope: `prompt.write ${SENDS}`, name: 'Arcade prompt log', stays: 'The prompt log stays off.' })
+  write(accountFile(), { ...account, scope: `prompt.write ${SENDS}`, folders: [...new Set(folders)], beside, since: new Date().toISOString() })
   settings(true)
+  chatHooks(true)
   rmSync(noteFile(), { force: true })
-  return { status: 'INSTALLED', folders, beside, say: 'New conversations are recorded; one that is already open may start only after a restart. Only prompts typed in these folders are recorded, and in the folder named beside when the agent is opened there. Run off to stop.' }
+  return { status: 'INSTALLED', folders, beside, say: 'New conversations are recorded; one that is already open may start only after a restart. Only prompts typed in these folders are recorded, and in the folder named beside when the agent is opened there. What the agent does is sent only on the days the company switched this person on; Arcade shows them. In Codex the person allows the new hook once: it shows it for review, or type /hooks. Run off to stop.' }
 }
 function status() {
   const account = read(accountFile())
   let waiting = 0, kept = 0
   for (const { record } of records()) { kept++; if (record.local.sent !== digest(record)) waiting++ }
-  return { status: account && hooked() ? 'ON' : 'OFF', arcade: account?.arcade ?? null, folders: account?.folders ?? [], beside: account?.beside ?? null, kept, waiting, problem: read(noteFile())?.code ?? null }
+  return { status: account && hooked() ? 'ON' : 'OFF', arcade: account?.arcade ?? null, folders: account?.folders ?? [], beside: account?.beside ?? null, kept, waiting, agent: allowed(account) ? 'WHEN_SWITCHED_ON' : 'OFF', problem: read(noteFile())?.code ?? null }
 }
 function off() {
   settings(false)
-  for (const name of [...days(), 'sessions', 'account.json', 'note.json', 'send.lock']) rmSync(join(home(), name), { recursive: true, force: true })
+  chatHooks(false)
+  for (const name of [...days(), 'sessions', 'chats', 'account.json', 'note.json', 'send.lock']) rmSync(join(home(), name), { recursive: true, force: true })
   return { status: 'OFF', say: 'Recording stopped and the local records are deleted. To end its access too, revoke "MCP: Arcade prompt log" under your delegations in Arcade.' }
 }
 
@@ -276,6 +372,12 @@ async function main([command, ...rest]) {
     } catch (e) { try { write(noteFile(), { code: 'HOOK_FAILED', detail: e.code ?? e.name, at: new Date().toISOString() }) } catch { /* nothing left to do */ } }
     return
   }
+  if (command === 'agent') { // the same: always success, and Cursor expects an answer
+    try { agentHook(rest[0], JSON.parse(readFileSync(0, 'utf8'))) } catch { /* the agent goes on */ }
+    if (rest[0] === 'cursor') console.log('{}')
+    return
+  }
+  if (command === 'chat') { try { const done = await chat(rest[0]); if (process.env.ARCADE_LOG_SAY) console.log(JSON.stringify(done)) } catch (e) { if (e.code === 'SIGN_IN_AGAIN') write(noteFile(), { code: e.code, at: new Date().toISOString() }) } return }
   if (command === 'settle') { try { await settle(rest[0]) } catch { /* kept in note.json */ } return }
   const flags = { arcade: [], folder: [] }
   for (let i = 0; i < rest.length; i += 2) {
